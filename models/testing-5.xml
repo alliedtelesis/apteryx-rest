@@ -5,6 +5,19 @@
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:schemaLocation="https://github.com/alliedtelesis/apteryx-xml https://github.com/alliedtelesis/apteryx-xml/releases/download/v1.2/apteryx.xsd"
         model="testing-5" organization="Test 5 Ltd" version="2026-11-25">
+  <NODE name="test">
+    <NODE name="people">
+      <NODE name="*" key="name">
+        <NODE name="name" mode="rw"/>
+        <NODE name="age" mode="rw"/>
+        <NODE name="set-age" mode="rwx">
+          <NODE name="input">
+            <NODE name="age" mode="w" range="0..200"/>
+          </NODE>
+        </NODE>
+      </NODE>
+    </NODE>
+  </NODE>
   <test:NODE name="operations">
     <NODE name="add-user" mode="rwx">
       <NODE name="input">
@@ -23,6 +36,7 @@
       <NODE name="output">
         <NODE name="name" mode="r"/>
         <NODE name="age" mode="r"/>
+        <NODE name="method" mode="r"/>
         <NODE name="code" mode="r"/>
         <NODE name="message" mode="r"/>
       </NODE>

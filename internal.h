@@ -134,6 +134,10 @@ rest_rpc_error rest_rpc_execute (int flags, const char *path, GNode *input, GNod
                                  int *status);
 void rest_rpc_shutdown (void);
 
+int rest_binding_add (const char *method, const char *url, const char *target, const char *body,
+                      gchar **keys);
+void rest_bindings_shutdown (void);
+
 /* Logging */
 extern int logging;
 

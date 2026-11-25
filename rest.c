@@ -1944,6 +1944,273 @@ rest_api_watch (req_handle handle, int flags, const char *path)
     g_free (req);
 }
 
+/* HTTP bindings declared by RPC handlers. See README.md, HTTP Bindings */
+typedef struct
+{
+    int method;
+    gchar **segments;
+    int literals;
+    char *target;
+    gchar **keys;
+    char *body;
+} rest_binding;
+
+static GList *g_bindings = NULL;
+
+static int
+rest_binding_method (const char *method)
+{
+    static const struct { const char *name; int flag; } methods[] = {
+        { "GET", FLAGS_METHOD_GET }, { "POST", FLAGS_METHOD_POST },
+        { "PUT", FLAGS_METHOD_PUT }, { "PATCH", FLAGS_METHOD_PATCH },
+        { "DELETE", FLAGS_METHOD_DELETE },
+    };
+    for (size_t i = 0; i < sizeof (methods) / sizeof (methods[0]); i++)
+        if (g_strcmp0 (method, methods[i].name) == 0)
+            return methods[i].flag;
+    return 0;
+}
+
+/* The index of {name} in the URL, or -1 */
+static int
+rest_binding_field (gchar **segments, const char *name)
+{
+    for (int i = 0; segments[i]; i++)
+        if (segments[i][0] == '{' && strlen (segments[i]) == strlen (name) + 2 &&
+            strncmp (segments[i] + 1, name, strlen (name)) == 0)
+            return i;
+    return -1;
+}
+
+static void
+rest_binding_free (gpointer data)
+{
+    rest_binding *binding = data;
+    g_strfreev (binding->segments);
+    g_free (binding->target);
+    g_strfreev (binding->keys);
+    g_free (binding->body);
+    g_free (binding);
+}
+
+/* Bind a method and URL to the RPC or action at target, whose '*'s are the
+   URL's keys fields. Returns the method's flag, or 0 if the binding is invalid */
+int
+rest_binding_add (const char *method, const char *url, const char *target, const char *body,
+                  gchar **keys)
+{
+    int flag = rest_binding_method (method);
+    int stars = 0;
+    rest_binding *binding;
+
+    if (!flag || !url || url[0] != '/' || !target)
+        return 0;
+    for (const char *c = target; *c; c++)
+        if (*c == '*')
+            stars++;
+    if (stars != (keys ? (int) g_strv_length (keys) : 0))
+        return 0;
+    binding = g_malloc0 (sizeof (rest_binding));
+    binding->segments = g_strsplit (url + 1, "/", -1);
+    for (int i = 0; keys && keys[i]; i++)
+    {
+        if (rest_binding_field (binding->segments, keys[i]) < 0)
+        {
+            g_strfreev (binding->segments);
+            g_free (binding);
+            return 0;
+        }
+    }
+    for (int i = 0; binding->segments[i]; i++)
+        if (binding->segments[i][0] != '{')
+            binding->literals++;
+    binding->method = flag;
+    binding->target = g_strdup (target);
+    binding->keys = g_strdupv (keys);
+    binding->body = g_strdup (body);
+    g_bindings = g_list_append (g_bindings, binding);
+    return flag;
+}
+
+void
+rest_bindings_shutdown (void)
+{
+    g_list_free_full (g_bindings, rest_binding_free);
+    g_bindings = NULL;
+}
+
+/* The most literal segments win */
+static rest_binding *
+rest_binding_find (int flags, gchar **segments)
+{
+    rest_binding *best = NULL;
+
+    for (GList *iter = g_bindings; iter; iter = iter->next)
+    {
+        rest_binding *binding = iter->data;
+        int i;
+        if (!(flags & binding->method))
+            continue;
+        for (i = 0; binding->segments[i] && segments[i]; i++)
+        {
+            if (binding->segments[i][0] == '{' ? segments[i][0] == '\0'
+                                                : g_strcmp0 (binding->segments[i], segments[i]) != 0)
+                break;
+        }
+        if (binding->segments[i] || segments[i])
+            continue;
+        if (!best || binding->literals > best->literals)
+            best = binding;
+    }
+    return best;
+}
+
+/* The target with its '*'s from the URL (as given, still percent-encoded) */
+static char *
+rest_binding_target (rest_binding *binding, gchar **segments)
+{
+    GString *path = g_string_new (NULL);
+    int key = 0;
+
+    for (const char *c = binding->target; *c; c++)
+    {
+        if (*c == '*')
+            g_string_append (path, segments[rest_binding_field (binding->segments, binding->keys[key++])]);
+        else
+            g_string_append_c (path, *c);
+    }
+    return g_string_free (path, false);
+}
+
+static bool
+rest_binding_is_key (rest_binding *binding, const char *name)
+{
+    for (int i = 0; binding->keys && binding->keys[i]; i++)
+        if (g_strcmp0 (binding->keys[i], name) == 0)
+            return true;
+    return false;
+}
+
+/* The input: the body, then the URL's fields (which win), then the query (which does not) */
+static json_t *
+rest_binding_input (rest_binding *binding, gchar **segments, const char *query,
+                    const char *data, int length)
+{
+    json_t *input = NULL;
+
+    if (binding->body && data && length)
+    {
+        json_error_t error;
+        json_t *body = json_loadb (data, length, JSON_DECODE_ANY, &error);
+        if (body && g_strcmp0 (binding->body, "*") == 0 && json_is_object (body))
+            input = body;
+        else if (body && g_strcmp0 (binding->body, "*") != 0)
+        {
+            input = json_object ();
+            json_object_set_new (input, binding->body, body);
+        }
+        else
+        {
+            VERBOSE ("REST: Invalid body for a binding\n");
+            json_decref (body);
+            return NULL;
+        }
+    }
+    if (!input)
+        input = json_object ();
+    for (int i = 0; binding->segments[i]; i++)
+    {
+        const char *seg = binding->segments[i];
+        if (seg[0] != '{')
+            continue;
+        char *name = g_strndup (seg + 1, strlen (seg) - 2);
+        char *value = rest_binding_is_key (binding, name) ? NULL : g_uri_unescape_string (segments[i], NULL);
+        if (value)
+            json_object_set_new (input, name, json_string (value));
+        g_free (value);
+        g_free (name);
+    }
+    if (query)
+    {
+        gchar **params = g_strsplit (query, "&", -1);
+        for (int i = 0; params[i]; i++)
+        {
+            char *eq = strchr (params[i], '=');
+            if (!eq || eq == params[i])
+                continue;
+            *eq = '\0';
+            for (char *c = eq + 1; *c; c++)
+                if (*c == '+')
+                    *c = ' ';
+            char *name = g_uri_unescape_string (params[i], NULL);
+            char *value = g_uri_unescape_string (eq + 1, NULL);
+            if (name && value && !json_object_get (input, name))
+                json_object_set_new (input, name, json_string (value));
+            g_free (name);
+            g_free (value);
+        }
+        g_strfreev (params);
+    }
+    return input;
+}
+
+/* Call the RPC or action a request is bound to, with the request's method */
+static char *
+rest_binding_call (int flags, const char *rpath, const char *path, const char *data, int length)
+{
+    const char *query = strchr (path, '?');
+    char *url = g_strdup_printf ("%s%.*s", rpath, (int) (query ? query - path : (long) strlen (path)), path);
+    gchar **segments = g_strsplit (url + 1, "/", -1);
+    rest_binding *binding = rest_binding_find (flags, segments);
+    sch_node *subtree = NULL;
+    sch_node *rpcschema = NULL;
+    GNode *root = NULL;
+    json_t *input;
+    char *target = NULL;
+    char *resp = NULL;
+    int rc = HTTP_CODE_BAD_REQUEST;
+
+    if (!binding)
+        goto exit;
+    input = rest_binding_input (binding, segments, query ? query + 1 : NULL, data, length);
+    if (!input)
+        goto error;
+    target = rest_binding_target (binding, segments);
+    root = sch_path_to_gnode (g_schema, NULL, target, SCH_F_NS_MODEL_NAME, &subtree);
+    rpcschema = root && subtree ? rest_rpc_schema (subtree) : NULL;
+    if (!rpcschema)
+    {
+        ERROR ("REST: Binding target \"%s\" is not an RPC\n", target);
+        json_decref (input);
+        rc = HTTP_CODE_INTERNAL_SERVER_ERROR;
+        goto error;
+    }
+    VERBOSE ("REST: %s bound to %s\n", url, target);
+    GNode *node = root;
+    while (g_node_first_child (node))
+        node = g_node_first_child (node);
+    if (!json_object_size (input))
+    {
+        json_decref (input);
+        input = NULL;
+    }
+    resp = rest_rpc (flags | FLAGS_JSON_FORMAT_NS, node, rpcschema, input);
+    goto exit;
+
+error:
+    resp = g_strdup_printf ("Status: %d\r\n"
+                            "Content-Type: application/json\r\n"
+                            "Content-Length: 0\r\n"
+                            "\r\n", rc);
+exit:
+    if (root)
+        apteryx_free_tree (root);
+    g_free (target);
+    g_strfreev (segments);
+    g_free (url);
+    return resp;
+}
+
 void
 rest_api (req_handle handle, int flags, const char *rpath, const char *path,
           const char *if_match, const char *if_none_match,
@@ -1963,6 +2230,15 @@ rest_api (req_handle handle, int flags, const char *rpath, const char *path,
 
     /* Process method */
     path = path + strlen (rpath);
+    if (!(flags & FLAGS_RESTCONF) && g_bindings)
+        resp = rest_binding_call (flags, rpath, path, data, length);
+    if (resp)
+    {
+        VERBOSE ("RESP:\n%s\n", resp);
+        send_response (handle, resp, false);
+        g_free (resp);
+        return;
+    }
     if (flags & FLAGS_RESTCONF)
     {
         json_t *json = NULL;
@@ -2105,6 +2381,7 @@ rest_init (const char *path)
 void
 rest_shutdown (void)
 {
+    rest_bindings_shutdown ();
     /* Cleanup datamodels */
     if (g_schema)
         sch_free (g_schema);
