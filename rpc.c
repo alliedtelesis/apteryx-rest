@@ -469,6 +469,65 @@ rpc_push (struct rpc_handler *rpc, int *count)
     (*count)++;
 }
 
+static char *
+rpc_field_string (lua_State *L, int index, const char *name)
+{
+    char *value = NULL;
+    if (lua_getfield (L, index, name) == LUA_TSTRING)
+        value = g_strdup (lua_tostring (L, -1));
+    lua_pop (L, 1);
+    return value;
+}
+
+/* bindings={ { method=, url=, body=, keys={} }, ... } of the handler at index */
+static void
+rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char *filename)
+{
+    if (lua_getfield (L, index, "bindings") != LUA_TTABLE)
+    {
+        lua_pop (L, 1);
+        return;
+    }
+    lua_pushnil (L);
+    while (lua_next (L, -2) != 0)
+    {
+        if (lua_istable (L, -1))
+        {
+            int binding = lua_gettop (L);
+            char *method = rpc_field_string (L, binding, "method");
+            char *url = rpc_field_string (L, binding, "url");
+            char *body = rpc_field_string (L, binding, "body");
+            GPtrArray *keys = g_ptr_array_new ();
+            int flag;
+
+            if (lua_getfield (L, binding, "keys") == LUA_TTABLE)
+            {
+                lua_pushnil (L);
+                while (lua_next (L, -2) != 0)
+                {
+                    if (lua_isstring (L, -1))
+                        g_ptr_array_add (keys, g_strdup (lua_tostring (L, -1)));
+                    lua_pop (L, 1);
+                }
+            }
+            lua_pop (L, 1);
+            g_ptr_array_add (keys, NULL);
+            flag = rest_binding_add (method, url, rpc->path, body, (gchar **) keys->pdata);
+            if (flag)
+                rpc->flags |= flag;
+            else
+                ERROR ("RPC: %s: invalid binding %s %s for %s\n", filename, method ? method : "",
+                       url ? url : "", rpc->path);
+            g_strfreev ((gchar **) g_ptr_array_free (keys, false));
+            g_free (method);
+            g_free (url);
+            g_free (body);
+        }
+        lua_pop (L, 1);
+    }
+    lua_pop (L, 1);
+}
+
 bool
 rest_rpc_init (const char *path)
 {
@@ -574,6 +633,7 @@ rest_rpc_init (const char *path)
                 /* Check we have enough info */
                 if (rpc->path && rpc->flags && rpc->ref)
                 {
+                    rpc_parse_bindings (L, 3, rpc, entry->d_name);
                     DEBUG ("    RPC[0x%04x]: %s\n", rpc->flags, rpc->path);
                     g_rpcs = g_list_prepend (g_rpcs, (gpointer) rpc);
                 }

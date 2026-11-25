@@ -459,6 +459,44 @@ Over RESTCONF a failure is an `ietf-restconf:errors`. When the handler gives a s
 
 The handlers are listed in the global `_RPCS`.
 
+### HTTP Bindings
+A handler can also be bound to URLs that are not paths in the schema, so that an existing HTTP
+API keeps working while the operations behind it are modelled in YANG. A request that matches a
+binding calls the handler's RPC or action with the request's method. Bindings are not used for
+RESTCONF requests.
+
+Bindings are declared with the handler:
+```
+return {
+    { path="/operations/t5:get-user", methods={"POST"}, handler=get_user,
+      bindings={
+          { method="GET", url="/api/users/{name}" },
+      } },
+    { path="/operations/t5:add-user", methods={"POST"}, handler=add_user,
+      bindings={
+          { method="PUT", url="/api/users/{name}/age", body="age" },
+      } },
+    { path="/t5:test/people/*/set-age", methods={"POST"}, handler=set_age,
+      bindings={
+          { method="POST", url="/api/people/{name}/age", body="age", keys={"name"} },
+      } },
+}
+```
+* `url` is the full URL path, starting with the document root. A `{field}` segment matches any
+  one segment.
+* `body` is `*` if the body is a JSON object of input fields, or the name of the one input field
+  whose value the body is. Without it the body is not used.
+* `keys` names the URL fields that fill the `*`s of an action's path, in order.
+
+The binding's method is added to the handler's methods, and a binding that is not valid is logged
+and ignored. A request matches a binding with the same method and the same literal segments; if
+several match, the one with the most literal segments wins, then the first registered.
+
+The input is made from the body, the URL's `{field}`s that are not keys (which win over the body)
+and the query string (which does not), and is checked against the schema as usual. So
+`PUT /api/users/bob/age` with the body `31` calls add-user with `{"name": "bob", "age": 31}`, and
+`POST /api/people/fred/age` with the body `74` calls the set-age action of fred.
+
 ## STREAMS
 * Send a GET request with content type text/event-stream to receive asynchronous changes for a path from the server
 
