@@ -263,3 +263,24 @@ def test_restconf_replace_list_non_key_by_key_with_reserved_characters():
         print(apteryx.get_tree("/test/settings/users"))
         assert apteryx.get(f"/test/settings/users/{key}/name") == name, message
         assert apteryx.get(f"/test/settings/users/{key}/age") == "74", message
+
+
+def test_restconf_replace_module_name():
+    # The resource in a RESTCONF PUT body may be named with its module (RFC 7951)
+    tree = """{"testing:animal": [{"name": "frog", "type": "little"}]}"""
+    response = requests.put("{}{}/data/test/animals/animal".format(server_uri, docroot), auth=server_auth, data=tree, headers=set_restconf_headers)
+    assert response.status_code == 204
+    assert apteryx.get("/test/animals/animal/frog/type") == "2"
+    # but not another module's
+    tree = """{"other:animal": [{"name": "toad", "type": "little"}]}"""
+    response = requests.put("{}{}/data/test/animals/animal".format(server_uri, docroot), auth=server_auth, data=tree, headers=set_restconf_headers)
+    assert response.status_code == 400
+    assert apteryx.get("/test/animals/animal/toad/type") is None
+    # including a node another module augments with
+    data = """{"testing2-augmented:speed": 99}"""
+    response = requests.put("{}{}/data/testing-2:test/settings/testing2-augmented:speed".format(server_uri, docroot), auth=server_auth, data=data, headers=set_restconf_headers)
+    assert response.status_code == 204
+    assert apteryx.get("/t2:test/settings/speed") == "99"
+    data = """{"testing-2:speed": 98}"""
+    response = requests.put("{}{}/data/testing-2:test/settings/testing2-augmented:speed".format(server_uri, docroot), auth=server_auth, data=data, headers=set_restconf_headers)
+    assert response.status_code == 400
