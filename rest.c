@@ -1082,6 +1082,21 @@ _rest_adjust_tree_for_key_value (GNode *tree, GNode **child, sch_node *api_subtr
     }
 }
 
+/* Is the node from the module (its namespace is the module's)? */
+static bool
+rest_node_in_module (sch_node *node, const char *module)
+{
+    char *href = sch_namespace (node);
+    bool found = false;
+    for (GList *iter = sch_get_loaded_models (g_schema); href && iter && !found; iter = iter->next)
+    {
+        sch_loaded_model *model = iter->data;
+        found = g_strcmp0 (model->model, module) == 0 && g_strcmp0 (model->ns_href, href) == 0;
+    }
+    g_free (href);
+    return found;
+}
+
 static char *
 rest_api_post (int flags, const char *path, const char *data, int length, const char *if_match,
                const char *if_unmodified_since, const char *if_none_match, const char *server_name,
@@ -1197,13 +1212,33 @@ rest_api_post (int flags, const char *path, const char *data, int length, const 
         {
             data_resource_name = sch_name (api_subtree);
         }
-        if (json_object_size (put_value) != 1 || json_object_get (put_value, data_resource_name) == NULL)
+        /* Its one member is the resource, by name or module:name (RFC 7951 4) */
+        const char *key = json_object_size (put_value) == 1 ? json_object_iter_key (json_object_iter (put_value)) : NULL;
+        const char *colon = key ? strchr (key, ':') : NULL;
+        if (key && colon && g_strcmp0 (colon + 1, data_resource_name) == 0)
+        {
+            char *module = g_strndup (key, colon - key);
+            bool own = rest_node_in_module (api_subtree, module);
+            g_free (module);
+            if (own)
+            {
+                /* The resource's own module: use its name */
+                json_t *value = json_incref (json_object_get (put_value, key));
+                json_decref (put_value);
+                put_value = json_object ();
+                json_object_set_new (put_value, data_resource_name, value);
+                key = data_resource_name;
+                colon = NULL;
+            }
+        }
+        if (!key || colon || g_strcmp0 (key, data_resource_name) != 0)
         {
             VERBOSE ("RESTCONF: Data \"%s\" is not a single key:value (child=%s, schema=%s)\n", data, data_resource_name,
                      sch_name (api_subtree));
             rc = HTTP_CODE_BAD_REQUEST;
             error_tag = REST_E_TAG_INVALID_VALUE;
             g_free (data_resource_name);
+            json_decref (put_value);
             goto exit;
         }
         json = put_value;
