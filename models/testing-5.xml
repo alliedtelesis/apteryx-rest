@@ -41,5 +41,13 @@
         <NODE name="message" mode="r"/>
       </NODE>
     </NODE>
+    <NODE name="tag-users" mode="rwx">
+      <NODE name="input">
+        <NODE name="names">
+          <NODE name="*" mode="w" pattern="[a-z]+"/>
+        </NODE>
+        <NODE name="tag" mode="w"/>
+      </NODE>
+    </NODE>
   </test:NODE>
 </MODULE>
