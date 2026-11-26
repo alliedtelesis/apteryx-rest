@@ -496,6 +496,8 @@ The input is made from the body, the URL's `{field}`s that are not keys (which w
 and the query string (which does not), and is checked against the schema as usual. So
 `PUT /api/users/bob/age` with the body `31` calls add-user with `{"name": "bob", "age": 31}`, and
 `POST /api/people/fred/age` with the body `74` calls the set-age action of fred.
+A URL value for a leaf-list is its one entry, and a query field given more than once is all of
+them (for any other field the first counts).
 
 ## STREAMS
 * Send a GET request with content type text/event-stream to receive asynchronous changes for a path from the server

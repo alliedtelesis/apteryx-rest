@@ -106,3 +106,53 @@ def test_binding_invalid_ignored():
     # A binding whose keys are not in its URL is not registered
     response = requests.get("{}{}/test5/bad/x".format(server_uri, docroot), auth=server_auth)
     assert response.status_code == 404
+
+
+def test_binding_path_leaf_list():
+    # A URL value for a leaf-list is its one entry
+    response = requests.put("{}{}/test5/users/bob/tag".format(server_uri, docroot), auth=server_auth, data='"red"')
+    assert response.status_code == 204
+    assert apteryx.get("/t5/tags/bob") == "red"
+
+
+def test_binding_body_leaf_list():
+    data = '{"names": ["bob", "carol"], "tag": "blue"}'
+    response = requests.post("{}{}/test5/tags".format(server_uri, docroot), auth=server_auth, data=data)
+    assert response.status_code == 204
+    assert apteryx.get("/t5/tags/bob") == "blue"
+    assert apteryx.get("/t5/tags/carol") == "blue"
+
+
+def test_binding_query_leaf_list():
+    # Each value of a repeated query field is an entry
+    response = requests.post("{}{}/test5/tags?names=bob&names=carol".format(server_uri, docroot), auth=server_auth,
+                             data='{"tag": "green"}')
+    assert response.status_code == 204
+    assert apteryx.get("/t5/tags/bob") == "green"
+    assert apteryx.get("/t5/tags/carol") == "green"
+
+
+def test_binding_query_leaf_list_body_wins():
+    response = requests.post("{}{}/test5/tags?names=carol".format(server_uri, docroot), auth=server_auth,
+                             data='{"names": ["bob"], "tag": "green"}')
+    assert response.status_code == 204
+    assert apteryx.get("/t5/tags/bob") == "green"
+    assert apteryx.get("/t5/tags/carol") is None
+
+
+def test_binding_query_repeated_leaf():
+    # The first value of a repeated query field that is not a leaf-list counts
+    response = requests.post("{}{}/test5/users?age=40&age=50".format(server_uri, docroot), auth=server_auth,
+                             data='{"name": "carol"}')
+    assert response.status_code == 204
+    assert apteryx.get("/t5/users/carol") == "40"
+
+
+def test_binding_leaf_list_invalid():
+    # Each entry is validated
+    response = requests.put("{}{}/test5/users/B0B/tag".format(server_uri, docroot), auth=server_auth, data='"red"')
+    assert response.status_code == 400
+    response = requests.post("{}{}/test5/tags?names=bob&names=B0B".format(server_uri, docroot), auth=server_auth,
+                             data='{"tag": "red"}')
+    assert response.status_code == 400
+    assert apteryx.get("/t5/tags/bob") is None

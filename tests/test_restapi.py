@@ -2346,6 +2346,7 @@ def test_restapi_rpc_get_rpcs():
         { "methods": ["POST", "PUT"], "path": "/operations/t5:add-user" },
         { "methods": ["GET", "POST"], "path": "/operations/t5:get-user" },
         { "methods": ["POST"], "path": "/t5:test/people/*/set-age" },
+        { "methods": ["POST", "PUT"], "path": "/operations/t5:tag-users" },
         { "methods": ["GET", "POST"], "path": "/operations/t4:get-reboot-info" },
         { "methods": ["GET", "POST"], "path": "/operations/t4:get-rpcs" },
         { "methods": ["GET", "POST"], "path": "/t4:test/state/reset" },

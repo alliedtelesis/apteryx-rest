@@ -25,6 +25,16 @@ local function set_age(input, path)
     return true
 end
 
+local function tag_users(input)
+    if type(input.names) ~= "table" or input.tag == nil then
+        return false, "names and tag are required"
+    end
+    for _, name in pairs(input.names) do
+        apteryx.set("/t5/tags/" .. name, input.tag)
+    end
+    return true
+end
+
 return {
     { path="/operations/t5:add-user", methods={"POST"}, handler=add_user,
       bindings={
@@ -41,5 +51,10 @@ return {
     { path="/t5:test/people/*/set-age", methods={"POST"}, handler=set_age,
       bindings={
           { method="POST", url="/api/test5/people/{name}/age", body="age", keys={"name"} },
+      } },
+    { path="/operations/t5:tag-users", methods={"POST"}, handler=tag_users,
+      bindings={
+          { method="PUT", url="/api/test5/users/{names}/tag", body="tag" },
+          { method="POST", url="/api/test5/tags", body="*" },
       } },
 }

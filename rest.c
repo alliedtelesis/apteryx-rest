@@ -2091,10 +2091,26 @@ rest_binding_is_key (rest_binding *binding, const char *name)
     return false;
 }
 
-/* The input: the body, then the URL's fields (which win), then the query (which does not) */
+/* A URL value, as a one-element array if its field is a leaf-list */
 static json_t *
-rest_binding_input (rest_binding *binding, gchar **segments, const char *query,
-                    const char *data, int length)
+rest_binding_value (sch_node *ischema, const char *name, const char *value)
+{
+    sch_node *schema = ischema ? sch_node_child (ischema, name) : NULL;
+
+    if (schema && sch_is_leaf_list (schema))
+    {
+        json_t *array = json_array ();
+        json_array_append_new (array, json_string (value));
+        return array;
+    }
+    return json_string (value);
+}
+
+/* The input: the body, then the URL's fields (which win), then the query (which does not).
+   A query field given more than once fills a leaf-list, or else the first one counts */
+static json_t *
+rest_binding_input (rest_binding *binding, sch_node *ischema, gchar **segments,
+                    const char *query, const char *data, int length)
 {
     json_t *input = NULL;
 
@@ -2126,13 +2142,16 @@ rest_binding_input (rest_binding *binding, gchar **segments, const char *query,
         char *name = g_strndup (seg + 1, strlen (seg) - 2);
         char *value = rest_binding_is_key (binding, name) ? NULL : g_uri_unescape_string (segments[i], NULL);
         if (value)
-            json_object_set_new (input, name, json_string (value));
+            json_object_set_new (input, name, rest_binding_value (ischema, name, value));
         g_free (value);
         g_free (name);
     }
     if (query)
     {
         gchar **params = g_strsplit (query, "&", -1);
+        json_t *fields = json_object ();
+        const char *name;
+        json_t *value;
         for (int i = 0; params[i]; i++)
         {
             char *eq = strchr (params[i], '=');
@@ -2142,13 +2161,22 @@ rest_binding_input (rest_binding *binding, gchar **segments, const char *query,
             for (char *c = eq + 1; *c; c++)
                 if (*c == '+')
                     *c = ' ';
-            char *name = g_uri_unescape_string (params[i], NULL);
-            char *value = g_uri_unescape_string (eq + 1, NULL);
-            if (name && value && !json_object_get (input, name))
-                json_object_set_new (input, name, json_string (value));
-            g_free (name);
-            g_free (value);
+            char *pname = g_uri_unescape_string (params[i], NULL);
+            char *pvalue = g_uri_unescape_string (eq + 1, NULL);
+            json_t *old = pname ? json_object_get (fields, pname) : NULL;
+            if (pname && pvalue && json_is_array (old))
+                json_array_append_new (old, json_string (pvalue));
+            else if (pname && pvalue && !old)
+                json_object_set_new (fields, pname, rest_binding_value (ischema, pname, pvalue));
+            g_free (pname);
+            g_free (pvalue);
         }
+        json_object_foreach (fields, name, value)
+        {
+            if (!json_object_get (input, name))
+                json_object_set (input, name, value);
+        }
+        json_decref (fields);
         g_strfreev (params);
     }
     return input;
@@ -2172,19 +2200,19 @@ rest_binding_call (int flags, const char *rpath, const char *path, const char *d
 
     if (!binding)
         goto exit;
-    input = rest_binding_input (binding, segments, query ? query + 1 : NULL, data, length);
-    if (!input)
-        goto error;
     target = rest_binding_target (binding, segments);
     root = sch_path_to_gnode (g_schema, NULL, target, SCH_F_NS_MODEL_NAME, &subtree);
     rpcschema = root && subtree ? rest_rpc_schema (subtree) : NULL;
     if (!rpcschema)
     {
         ERROR ("REST: Binding target \"%s\" is not an RPC\n", target);
-        json_decref (input);
         rc = HTTP_CODE_INTERNAL_SERVER_ERROR;
         goto error;
     }
+    input = rest_binding_input (binding, sch_node_child (rpcschema, "input"), segments,
+                                query ? query + 1 : NULL, data, length);
+    if (!input)
+        goto error;
     VERBOSE ("REST: %s bound to %s\n", url, target);
     GNode *node = root;
     while (g_node_first_child (node))
