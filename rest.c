@@ -391,8 +391,20 @@ rest_rpc_schema (sch_node *schema)
     return NULL;
 }
 
+/* An absent output field: an empty list, or null */
+static json_t *
+rest_rpc_absent_field (int flags, sch_node *oschema, const char *field)
+{
+    sch_node *fschema = sch_node_child (oschema, field);
+    if (fschema && (sch_is_list (fschema) || sch_is_leaf_list (fschema)))
+        return (flags & FLAGS_JSON_FORMAT_ARRAYS) ? json_array () : json_object ();
+    return json_null ();
+}
+
+/* An RPC's response. With field, a successful one always has a body: the output ("*"), or
+   just that output field's value */
 static char *
-rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
+rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json, const char *field)
 {
     char *path;
     int schflags = 0;
@@ -528,6 +540,12 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
         {
             /* Convert the data to json from the expected path offset */
             json_t *json = sch_gnode_to_json (g_schema, schema, output, schflags);
+            if (!json && field && rc < 400)
+            {
+                /* Nothing to send (an empty list): no output */
+                json = json_object ();
+                json_object_set_new (json, "output", json_object ());
+            }
             if (json && (flags & FLAGS_RESTCONF) && rc >= 400)
             {
                 /* The handler's output is the error-info */
@@ -554,9 +572,19 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
                 json_incref (json_new);
                 json_decref (json);
                 json = json_new;
+                if (field && strcmp (field, "*") != 0 && rc < 400)
+                {
+                    json_new = json_object_get (json, field);
+                    if (json_new)
+                        json_incref (json_new);
+                    else
+                        json_new = rest_rpc_absent_field (flags, schema, field);
+                    json_decref (json);
+                    json = json_new;
+                }
                 /* If there is only one value in the output and we have been asked to
                 strip root elements then remove the key and return the value only */
-                if (!(flags & FLAGS_JSON_FORMAT_ROOT) && json_object_size (json) == 1)
+                else if (!field && !(flags & FLAGS_JSON_FORMAT_ROOT) && json_object_size (json) == 1)
                 {
                     /* Chop off the root node */
                     json_t *json_new = json_object_iter_value (json_object_iter (json));
@@ -579,6 +607,15 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
             ERROR ("REST: no output node in schema\n");
             rc = HTTP_CODE_INTERNAL_SERVER_ERROR;
         }
+    }
+    else if (field && rc == HTTP_CODE_NO_CONTENT && !(flags & FLAGS_RESTCONF) && sch_node_child (schema, "output"))
+    {
+        /* No output: an empty one */
+        json_t *json = strcmp (field, "*") == 0 ? json_object () :
+            rest_rpc_absent_field (flags, sch_node_child (schema, "output"), field);
+        data = json_dumps (json, JSON_ENCODE_ANY);
+        json_decref (json);
+        rc = HTTP_CODE_OK;
     }
 
 exit:
@@ -862,7 +899,7 @@ rest_api_get (int flags, const char *path, const char *if_none_match, const char
         }
         else
         {
-            resp = rest_rpc (flags, qnode, rpcschema, NULL);
+            resp = rest_rpc (flags, qnode, rpcschema, NULL, NULL);
         }
         goto exit;
     }
@@ -1351,7 +1388,7 @@ rest_api_post (int flags, const char *path, const char *data, int length, const 
     /* Handle rpc's */
     if (rpcschema)
     {
-        resp = rest_rpc (flags, child, rpcschema, json);
+        resp = rest_rpc (flags, child, rpcschema, json, NULL);
         goto exit;
     }
 
@@ -1572,7 +1609,7 @@ rest_api_delete (int flags, const char *path, const char *remote_user, const cha
         }
         else
         {
-            resp = rest_rpc (flags, get_response_node (query, query_depth), rpcschema, NULL);
+            resp = rest_rpc (flags, get_response_node (query, query_depth), rpcschema, NULL, NULL);
         }
         apteryx_free_tree (query);
         goto exit;
@@ -1953,6 +1990,7 @@ typedef struct
     char *target;
     gchar **keys;
     char *body;
+    char *output;
 } rest_binding;
 
 static GList *g_bindings = NULL;
@@ -1990,6 +2028,7 @@ rest_binding_free (gpointer data)
     g_free (binding->target);
     g_strfreev (binding->keys);
     g_free (binding->body);
+    g_free (binding->output);
     g_free (binding);
 }
 
@@ -1997,7 +2036,7 @@ rest_binding_free (gpointer data)
    URL's keys fields. Returns the method's flag, or 0 if the binding is invalid */
 int
 rest_binding_add (const char *method, const char *url, const char *target, const char *body,
-                  gchar **keys)
+                  const char *output, gchar **keys)
 {
     int flag = rest_binding_method (method);
     int stars = 0;
@@ -2028,6 +2067,7 @@ rest_binding_add (const char *method, const char *url, const char *target, const
     binding->target = g_strdup (target);
     binding->keys = g_strdupv (keys);
     binding->body = g_strdup (body);
+    binding->output = g_strdup (output);
     g_bindings = g_list_append (g_bindings, binding);
     return flag;
 }
@@ -2222,7 +2262,7 @@ rest_binding_call (int flags, const char *rpath, const char *path, const char *d
         json_decref (input);
         input = NULL;
     }
-    resp = rest_rpc (flags | FLAGS_JSON_FORMAT_NS, node, rpcschema, input);
+    resp = rest_rpc (flags | FLAGS_JSON_FORMAT_NS, node, rpcschema, input, binding->output);
     goto exit;
 
 error:

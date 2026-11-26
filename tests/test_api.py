@@ -46,9 +46,10 @@ def test_restconf_operations_list():
             "testing-4:get-rpcs": "%s/operations/testing-4:get-rpcs",
             "testing-5:add-user": "%s/operations/testing-5:add-user",
             "testing-5:get-user": "%s/operations/testing-5:get-user",
+            "testing-5:list-tags": "%s/operations/testing-5:list-tags",
             "testing-5:tag-users": "%s/operations/testing-5:tag-users"
     }
-}""" % (docroot, docroot, docroot, docroot, docroot, docroot))
+}""" % (docroot, docroot, docroot, docroot, docroot, docroot, docroot))
 
 
 def test_restconf_yang_library_version():

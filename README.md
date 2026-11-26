@@ -486,6 +486,9 @@ return {
   one segment.
 * `body` is `*` if the body is a JSON object of input fields, or the name of the one input field
   whose value the body is. Without it the body is not used.
+* `output` is `*` if a successful response is the output, or the name of the one output field
+  whose value it is (an absent list is an empty one, and any other absent field `null`); either
+  way it has a body, `{}` for no output. Without it the response is the output, or no content.
 * `keys` names the URL fields that fill the `*`s of an action's path, in order.
 
 The binding's method is added to the handler's methods, and a binding that is not valid is logged

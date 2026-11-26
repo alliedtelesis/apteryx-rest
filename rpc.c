@@ -479,7 +479,7 @@ rpc_field_string (lua_State *L, int index, const char *name)
     return value;
 }
 
-/* bindings={ { method=, url=, body=, keys={} }, ... } of the handler at index */
+/* bindings={ { method=, url=, body=, output=, keys={} }, ... } of the handler at index */
 static void
 rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char *filename)
 {
@@ -497,6 +497,7 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
             char *method = rpc_field_string (L, binding, "method");
             char *url = rpc_field_string (L, binding, "url");
             char *body = rpc_field_string (L, binding, "body");
+            char *output = rpc_field_string (L, binding, "output");
             GPtrArray *keys = g_ptr_array_new ();
             int flag;
 
@@ -512,7 +513,7 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
             }
             lua_pop (L, 1);
             g_ptr_array_add (keys, NULL);
-            flag = rest_binding_add (method, url, rpc->path, body, (gchar **) keys->pdata);
+            flag = rest_binding_add (method, url, rpc->path, body, output, (gchar **) keys->pdata);
             if (flag)
                 rpc->flags |= flag;
             else
@@ -522,6 +523,7 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
             g_free (method);
             g_free (url);
             g_free (body);
+            g_free (output);
         }
         lua_pop (L, 1);
     }

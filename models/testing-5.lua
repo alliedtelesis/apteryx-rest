@@ -16,13 +16,23 @@ local function get_user(input, _, method)
     if age == nil then
         return false, { code = "not-found" }, 404
     end
-    return { name = input.name, age = age, method = method }
+    local tag = apteryx.get("/t5/tags/" .. input.name)
+    return { name = input.name, age = age, method = method, tags = tag and { tag } or nil }
 end
 
 local function set_age(input, path)
     local name = path:match("^/t5:test/people/([^/]+)/set%-age$")
     apteryx.set("/t5:test/people/" .. name .. "/age", input.age)
     return true
+end
+
+local function list_tags()
+    local tags = {}
+    for _, tag in pairs(apteryx.get_tree("/t5/tags") or {}) do
+        tags[#tags + 1] = tag
+    end
+    table.sort(tags)
+    return { tags = tags }
 end
 
 local function tag_users(input)
@@ -45,12 +55,20 @@ return {
       bindings={
           { method="GET", url="/api/test5/users/{name}" },
           { method="GET", url="/api/test5/users/me" },
+          { method="GET", url="/api/test5/users/{name}/age", output="age" },
+          { method="GET", url="/api/test5/users/{name}/tags", output="tags" },
+          { method="GET", url="/api/test5/users/{name}/message", output="message" },
           -- Invalid: {nobody} is not in the URL
           { method="GET", url="/api/test5/bad/{x}", keys={"nobody"} },
       } },
     { path="/t5:test/people/*/set-age", methods={"POST"}, handler=set_age,
       bindings={
           { method="POST", url="/api/test5/people/{name}/age", body="age", keys={"name"} },
+      } },
+    { path="/operations/t5:list-tags", methods={"POST"}, handler=list_tags,
+      bindings={
+          { method="GET", url="/api/test5/tags", output="tags" },
+          { method="GET", url="/api/test5/tags/all", output="*" },
       } },
     { path="/operations/t5:tag-users", methods={"POST"}, handler=tag_users,
       bindings={
