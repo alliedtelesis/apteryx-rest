@@ -156,3 +156,59 @@ def test_binding_leaf_list_invalid():
                              data='{"tag": "red"}')
     assert response.status_code == 400
     assert apteryx.get("/t5/tags/bob") is None
+
+
+def test_binding_output():
+    apteryx.set("/t5/users/bob", "30")
+    response = requests.get("{}{}/test5/users/bob/age".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 200
+    assert response.json() == "30"
+
+
+def test_binding_output_list():
+    apteryx.set("/t5/users/bob", "30")
+    apteryx.set("/t5/tags/bob", "admin")
+    response = requests.get("{}{}/test5/users/bob/tags".format(server_uri, docroot), auth=server_auth,
+                            headers={"X-JSON-Array": "on"})
+    assert response.status_code == 200
+    assert response.json() == ["admin"]
+
+
+def test_binding_output_absent():
+    # An absent list is an empty one, and any other absent field null
+    apteryx.set("/t5/users/bob", "30")
+    response = requests.get("{}{}/test5/users/bob/tags".format(server_uri, docroot), auth=server_auth,
+                            headers={"X-JSON-Array": "on"})
+    assert response.status_code == 200
+    assert response.json() == []
+    response = requests.get("{}{}/test5/users/bob/tags".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 200
+    assert response.json() == {}
+    response = requests.get("{}{}/test5/users/bob/message".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 200
+    assert response.json() is None
+
+
+def test_binding_output_error():
+    # A failure is the handler's error output, not the field
+    response = requests.get("{}{}/test5/users/nobody/age".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 404
+    assert response.json() == {"code": "not-found"}
+
+
+def test_binding_empty_output():
+    # With output, a binding always answers with a body (the output is "*")
+    response = requests.get("{}{}/test5/tags/all".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 200
+    assert response.json() == {}
+    response = requests.get("{}{}/test5/tags".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 200
+    assert response.json() == {}
+    response = requests.get("{}{}/test5/tags".format(server_uri, docroot), auth=server_auth,
+                            headers={"X-JSON-Array": "on"})
+    assert response.status_code == 200
+    assert response.json() == []
+    apteryx.set("/t5/tags/bob", "admin")
+    response = requests.get("{}{}/test5/tags".format(server_uri, docroot), auth=server_auth,
+                            headers={"X-JSON-Array": "on"})
+    assert response.json() == ["admin"]

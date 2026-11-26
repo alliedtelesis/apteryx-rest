@@ -39,6 +39,16 @@
         <NODE name="method" mode="r"/>
         <NODE name="code" mode="r"/>
         <NODE name="message" mode="r"/>
+        <NODE name="tags">
+          <NODE name="*" mode="r"/>
+        </NODE>
+      </NODE>
+    </NODE>
+    <NODE name="list-tags" mode="rwx">
+      <NODE name="output">
+        <NODE name="tags">
+          <NODE name="*" mode="r"/>
+        </NODE>
       </NODE>
     </NODE>
     <NODE name="tag-users" mode="rwx">
