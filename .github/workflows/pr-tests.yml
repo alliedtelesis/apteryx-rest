@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v3
     - name: Install dependencies
@@ -24,7 +24,7 @@ jobs:
   # valgrind and ubsan run as two parallel legs of a matrix (fail-fast: false so
   # one failing does not cancel the other).
   sanitizers:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
