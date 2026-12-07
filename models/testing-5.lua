@@ -74,5 +74,7 @@ return {
       bindings={
           { method="PUT", url="/api/test5/users/{names}/tag", body="tag" },
           { method="POST", url="/api/test5/tags", body="*" },
+          -- Already bound to get-user (the field's name aside): not added
+          { method="GET", url="/api/test5/users/{names}" },
       } },
 }

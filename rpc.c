@@ -514,7 +514,7 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
             lua_pop (L, 1);
             g_ptr_array_add (keys, NULL);
             if (!rest_binding_add (method, url, rpc->path, body, output, (gchar **) keys->pdata))
-                ERROR ("RPC: %s: invalid binding %s %s for %s\n", filename, method ? method : "",
+                ERROR ("RPC: %s: binding %s %s for %s not added\n", filename, method ? method : "",
                        url ? url : "", rpc->path);
             g_strfreev ((gchar **) g_ptr_array_free (keys, false));
             g_free (method);

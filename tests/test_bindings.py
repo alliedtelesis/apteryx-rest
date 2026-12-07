@@ -229,3 +229,12 @@ def test_binding_method_not_on_rpc_path():
     response = requests.get("{}{}/operations/testing-5:get-user".format(server_uri, docroot), auth=server_auth,
                             headers=get_restconf_headers)
     assert response.status_code == 405
+
+
+def test_binding_duplicate_ignored():
+    # GET /test5/users/{names} is tag-users' too, but get-user's was first: tag-users' is not added
+    apteryx.set("/t5/users/bob", "30")
+    response = requests.get("{}{}/test5/users/bob".format(server_uri, docroot), auth=server_auth)
+    assert response.status_code == 200
+    assert response.json() == {"name": "bob", "age": "30", "method": "GET"}
+    assert apteryx.get("/t5/tags/bob") is None
