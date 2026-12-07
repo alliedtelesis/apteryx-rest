@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<MODULE xmlns="http://test.com/ns/yang/testing-5"
+        xmlns:test="http://test.com/ns/yang/testing"
+        xmlns:t5="http://test.com/ns/yang/testing-5"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="https://github.com/alliedtelesis/apteryx-xml https://github.com/alliedtelesis/apteryx-xml/releases/download/v1.2/apteryx.xsd"
+        model="testing-5" organization="Test 5 Ltd" version="2026-11-25">
+  <test:NODE name="operations">
+    <NODE name="add-user" mode="rwx">
+      <NODE name="input">
+        <NODE name="name" mode="w"/>
+        <NODE name="age" mode="w" range="0..200"/>
+      </NODE>
+      <NODE name="output">
+        <NODE name="code" mode="r"/>
+        <NODE name="message" mode="r"/>
+      </NODE>
+    </NODE>
+    <NODE name="get-user" mode="rwx">
+      <NODE name="input">
+        <NODE name="name" mode="w"/>
+      </NODE>
+      <NODE name="output">
+        <NODE name="name" mode="r"/>
+        <NODE name="age" mode="r"/>
+        <NODE name="code" mode="r"/>
+        <NODE name="message" mode="r"/>
+      </NODE>
+    </NODE>
+  </test:NODE>
+</MODULE>

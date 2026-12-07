@@ -436,3 +436,35 @@ def test_restconf_rpc_list_with_input():
     assert response.status_code == 204
     assert len(response.content) == 0
     assert apteryx.get("/t4:test/state/users/fred/age") == "74"
+
+
+def test_restconf_rpc_fail_with_status():
+    apteryx.prune("/t5")
+    data = '{"input": {"name": "bob", "age": 30}}'
+    response = requests.post("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
+    assert response.status_code == 204
+    response = requests.post("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
+    print(json.dumps(response.json(), indent=4, sort_keys=True))
+    assert response.status_code == 409
+    assert response.headers["Content-Type"] == "application/yang-data+json"
+    assert response.json() == {"testing-5:output": {"code": "exists", "message": "user exists"}}
+    apteryx.prune("/t5")
+
+
+def test_restconf_rpc_fail_with_status_not_found():
+    data = '{"input": {"name": "nobody"}}'
+    response = requests.post("{}{}/operations/testing-5:get-user".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
+    print(json.dumps(response.json(), indent=4, sort_keys=True))
+    assert response.status_code == 404
+    assert response.json() == {"testing-5:output": {"code": "not-found"}}
+
+
+def test_rpc_fail_with_status():
+    # Outside RESTCONF the handler's output is the body
+    apteryx.set("/t5/users/bob", "30")
+    data = '{"name": "bob", "age": 30}'
+    headers = {"X-JSON-Namespace": "on"}
+    response = requests.post("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=headers, data=data)
+    assert response.status_code == 409
+    assert response.json() == {"code": "exists", "message": "user exists"}
+    apteryx.prune("/t5")

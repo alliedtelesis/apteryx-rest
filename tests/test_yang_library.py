@@ -108,6 +108,11 @@ def test_restconf_yang_library_tree():
                         "revision": "2024-02-01"
                     },
                     {
+                        "name": "testing-5",
+                        "namespace": "http://test.com/ns/yang/testing-5",
+                        "revision": "2026-11-25"
+                    },
+                    {
                         "name": "testing2-augmented",
                         "namespace": "http://test.com/ns/yang/testing2-augmented",
                         "revision": "2023-02-02"
@@ -200,6 +205,11 @@ def test_restconf_yang_library_data():
                         "name": "testing-4",
                         "namespace": "http://test.com/ns/yang/testing-4",
                         "revision": "2024-02-01"
+                    },
+                    {
+                        "name": "testing-5",
+                        "namespace": "http://test.com/ns/yang/testing-5",
+                        "revision": "2026-11-25"
                     },
                     {
                         "name": "testing2-augmented",

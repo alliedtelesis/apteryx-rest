@@ -351,6 +351,27 @@ rest_api_html (req_handle handle)
     return;
 }
 
+/* RFC 8040 7 */
+static rest_e_tag
+rest_rpc_error_tag (int status)
+{
+    switch (status)
+    {
+    case HTTP_CODE_BAD_REQUEST:
+    case HTTP_CODE_NOT_FOUND:
+        return REST_E_TAG_INVALID_VALUE;
+    case 401:
+    case HTTP_CODE_FORBIDDEN:
+        return REST_E_TAG_ACCESS_DENIED;
+    case HTTP_CODE_CONFLICT:
+        return REST_E_TAG_DATA_EXISTS;
+    case HTTP_CODE_NOT_SUPPORTED:
+        return REST_E_TAG_OPER_NOT_SUPPORTED;
+    default:
+        return status < 500 ? REST_E_TAG_INVALID_VALUE : REST_E_TAG_OPER_FAILED;
+    }
+}
+
 sch_node *
 rest_rpc_schema (sch_node *schema)
 {
@@ -383,6 +404,7 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
     char *resp;
     rest_rpc_error error;
     int rc;
+    int status = 0;
 
     /* get_response_node() walks down a fixed number of levels and returns
        NULL if the tree is shallower than that, so the node we are asked to
@@ -471,7 +493,7 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
         }
     }
 
-    error = rest_rpc_execute (flags, path, input, &output, &error_string);
+    error = rest_rpc_execute (flags, path, input, &output, &error_string, &status);
     switch (error)
     {
         case REST_RPC_E_NONE:
@@ -481,8 +503,8 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
                 rc = HTTP_CODE_NO_CONTENT;
             break;
         case REST_RPC_E_FAIL:
-            rc = HTTP_CODE_BAD_REQUEST;
-            error_tag = REST_E_TAG_OPER_FAILED;
+            rc = status ? status : HTTP_CODE_BAD_REQUEST;
+            error_tag = status ? rest_rpc_error_tag (status) : REST_E_TAG_OPER_FAILED;
             break;
         case REST_RPC_E_NOT_FOUND:
             rc = HTTP_CODE_NOT_SUPPORTED;
