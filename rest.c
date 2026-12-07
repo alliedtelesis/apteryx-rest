@@ -528,7 +528,26 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
         {
             /* Convert the data to json from the expected path offset */
             json_t *json = sch_gnode_to_json (g_schema, schema, output, schflags);
-            if (json && !(flags & FLAGS_RESTCONF))
+            if (json && (flags & FLAGS_RESTCONF) && rc >= 400)
+            {
+                /* The handler's output is the error-info */
+                json_t *info = json_object_iter_value (json_object_iter (json));
+                json_t *error = json_object ();
+                json_t *array = json_array ();
+                json_t *errors = json_object ();
+                json_object_set_new (error, "error-type", json_string ("application"));
+                json_object_set_new (error, "error-tag", json_string (error_tags[error_tag]));
+                if (error_string)
+                    json_object_set_new (error, "error-message", json_string (error_string));
+                if (json_is_object (info) && json_object_size (info))
+                    json_object_set (error, "error-info", info);
+                json_array_append_new (array, error);
+                json_object_set_new (errors, "error", array);
+                json_decref (json);
+                json = json_object ();
+                json_object_set_new (json, "ietf-restconf:errors", errors);
+            }
+            else if (json && !(flags & FLAGS_RESTCONF))
             {
                 /* Chop off the output node */
                 json_t *json_new = json_object_iter_value (json_object_iter (json));
@@ -563,7 +582,7 @@ rest_rpc (int flags, GNode *node, sch_node *schema, json_t *json)
     }
 
 exit:
-    if (!data && rc >= 400 && rc <= 500)
+    if (!data && rc >= 400 && rc < 600)
     {
         if (flags & FLAGS_RESTCONF)
         {

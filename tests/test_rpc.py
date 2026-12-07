@@ -447,7 +447,22 @@ def test_restconf_rpc_fail_with_status():
     print(json.dumps(response.json(), indent=4, sort_keys=True))
     assert response.status_code == 409
     assert response.headers["Content-Type"] == "application/yang-data+json"
-    assert response.json() == {"testing-5:output": {"code": "exists", "message": "user exists"}}
+    assert response.json() == json.loads("""
+{
+    "ietf-restconf:errors" : {
+        "error" : [
+        {
+            "error-type" : "application",
+            "error-tag" : "data-exists",
+            "error-info" : {
+                "code" : "exists",
+                "message" : "user exists"
+            }
+        }
+        ]
+    }
+}
+    """)
     apteryx.prune("/t5")
 
 
@@ -456,7 +471,9 @@ def test_restconf_rpc_fail_with_status_not_found():
     response = requests.post("{}{}/operations/testing-5:get-user".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
     print(json.dumps(response.json(), indent=4, sort_keys=True))
     assert response.status_code == 404
-    assert response.json() == {"testing-5:output": {"code": "not-found"}}
+    error = response.json()["ietf-restconf:errors"]["error"][0]
+    assert error["error-tag"] == "invalid-value"
+    assert error["error-info"] == {"code": "not-found"}
 
 
 def test_rpc_fail_with_status():
