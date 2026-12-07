@@ -452,10 +452,12 @@ The handler is called as `handler(input, path, method)`: `input` is a table of t
 | `false` or `false, "message"`    | 400, an error with the message                                   |
 | `false, output`                  | 400, the output describes the failure                            |
 | `false, output, status`          | `status` (400-599), the output describes the failure            |
+| `false, output, status, message` | the same, with a message (`status` may be `nil`, for 400)        |
 
 Over RESTCONF a failure is an `ietf-restconf:errors`. When the handler gives a status its
 `error-tag` follows it (400 and 404 `invalid-value`, 401 and 403 `access-denied`, 409
-`data-exists`, 5xx `operation-failed`), and the output is the `error-info`.
+`data-exists`, 5xx `operation-failed`), the output is the `error-info` and the message the
+`error-message`. Outside RESTCONF the output is the response, and the message is not sent.
 
 The handlers are listed in the global `_RPCS`.
 

@@ -4,8 +4,14 @@ local function add_user(input)
     if input.name == nil or input.age == nil then
         return false, "name and age are required"
     end
+    if input.name == "root" then
+        return false, { code = "reserved" }
+    end
+    if input.name == "admin" then
+        return false, { code = "reserved" }, nil, "admin is reserved"
+    end
     if apteryx.get("/t5/users/" .. input.name) then
-        return false, { code = "exists", message = "user exists" }, 409
+        return false, { code = "exists", message = "user exists" }, 409, "user exists"
     end
     apteryx.set("/t5/users/" .. input.name, input.age)
     return true
