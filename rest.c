@@ -2180,7 +2180,7 @@ rest_binding_value (sch_node *ischema, const char *name, const char *value)
    A query field given more than once fills a leaf-list, or else the first one counts */
 static json_t *
 rest_binding_input (rest_binding *binding, sch_node *ischema, gchar **segments,
-                    const char *query, const char *data, int length)
+                    const char *query, const char *data, int length, char **message)
 {
     json_t *input = NULL;
 
@@ -2197,7 +2197,9 @@ rest_binding_input (rest_binding *binding, sch_node *ischema, gchar **segments,
         }
         else
         {
-            VERBOSE ("REST: Invalid body for a binding\n");
+            *message = body ? g_strdup ("Invalid JSON: an object was expected") :
+                g_strdup_printf ("Invalid JSON: %s", error.text);
+            VERBOSE ("REST: %s\n", *message);
             json_decref (body);
             return NULL;
         }
@@ -2266,6 +2268,8 @@ rest_binding_call (int flags, const char *rpath, const char *path, const char *d
     json_t *input;
     char *target = NULL;
     char *resp = NULL;
+    char *message = NULL;
+    char *body = NULL;
     int rc = HTTP_CODE_BAD_REQUEST;
 
     if (!binding)
@@ -2280,7 +2284,7 @@ rest_binding_call (int flags, const char *rpath, const char *path, const char *d
         goto error;
     }
     input = rest_binding_input (binding, sch_node_child (rpcschema, "input"), segments,
-                                query ? query + 1 : NULL, data, length);
+                                query ? query + 1 : NULL, data, length, &message);
     if (!input)
         goto error;
     VERBOSE ("REST: %s bound to %s\n", url, target);
@@ -2297,11 +2301,22 @@ rest_binding_call (int flags, const char *rpath, const char *path, const char *d
     goto exit;
 
 error:
+    if (message)
+    {
+        json_t *json = json_object ();
+        json_object_set_new (json, "message", json_string (message));
+        body = json_dumps (json, 0);
+        json_decref (json);
+    }
     resp = g_strdup_printf ("Status: %d\r\n"
                             "Content-Type: application/json\r\n"
-                            "Content-Length: 0\r\n"
-                            "\r\n", rc);
+                            "Content-Length: %zu\r\n"
+                            "\r\n" "%s", rc,
+                            body ? strlen (body) : 0,
+                            body ? : "");
+    free (body);
 exit:
+    g_free (message);
     if (root)
         apteryx_free_tree (root);
     g_free (target);
