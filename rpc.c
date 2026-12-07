@@ -503,9 +503,11 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
 
             if (lua_getfield (L, binding, "keys") == LUA_TTABLE)
             {
-                lua_pushnil (L);
-                while (lua_next (L, -2) != 0)
+                /* In order: the nth key fills the nth '*' */
+                lua_Integer count = (lua_Integer) lua_rawlen (L, -1);
+                for (lua_Integer i = 1; i <= count; i++)
                 {
+                    lua_rawgeti (L, -1, i);
                     if (lua_isstring (L, -1))
                         g_ptr_array_add (keys, g_strdup (lua_tostring (L, -1)));
                     lua_pop (L, 1);
