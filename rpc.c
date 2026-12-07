@@ -274,7 +274,8 @@ lua_apteryx_dict2tree (lua_State *L, const char *path, int index)
 }
 
 rest_rpc_error
-rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, char **error_message)
+rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, char **error_message,
+                  int *status)
 {
     rest_rpc_error rc = REST_RPC_E_NONE;
     GNode *root = NULL;
@@ -340,8 +341,17 @@ rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, cha
            FAILURE Lua stack = 1=input(table), 2=false(boolean)
                                1=input(table), 2=false(boolean), 3=message(string)
                                1=input(table), 2=false(boolean), 3=output(table)
+           FAILURE may add 4=HTTP status(integer)
          */
         rcount = lua_gettop (L) - 1;
+        if (rcount == 3 && lua_isboolean (L, 2) && !lua_toboolean (L, 2) && lua_isinteger (L, 4))
+        {
+            int code = (int) lua_tointeger (L, 4);
+            if (status && code >= 400 && code <= 599)
+                *status = code;
+            lua_pop (L, 1);
+            rcount = 2;
+        }
         if (rcount == 1 && lua_isboolean (L, 2))
         {
             if (!lua_toboolean (L, 2))

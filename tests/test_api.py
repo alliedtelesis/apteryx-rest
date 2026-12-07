@@ -43,9 +43,11 @@ def test_restconf_operations_list():
     "ietf-restconf:operations" : {
             "testing-4:reboot": "%s/operations/testing-4:reboot",
             "testing-4:get-reboot-info": "%s/operations/testing-4:get-reboot-info",
-            "testing-4:get-rpcs": "%s/operations/testing-4:get-rpcs"
+            "testing-4:get-rpcs": "%s/operations/testing-4:get-rpcs",
+            "testing-5:add-user": "%s/operations/testing-5:add-user",
+            "testing-5:get-user": "%s/operations/testing-5:get-user"
     }
-}""" % (docroot, docroot, docroot))
+}""" % (docroot, docroot, docroot, docroot, docroot))
 
 
 def test_restconf_yang_library_version():

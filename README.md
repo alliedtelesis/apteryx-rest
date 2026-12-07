@@ -407,6 +407,58 @@ curl -u manager:friend -k -X "DELETE" https://<HOST>/api/firewall/fw_rules/10
 curl -u manager:friend -k -H "X-Config-Only: on" -X "DELETE" https://<HOST>/api/firewall
 ```
 
+## RPCs
+YANG `rpc` and `action` statements are served by Lua handlers.
+
+### Calling an RPC
+Over RESTCONF an RPC is called with a POST to `/operations/<module>:<rpc>`, and an action with a
+POST to its path under `/data`:
+```
+curl -X POST -H "Content-Type: application/yang-data+json" \
+    -d '{"testing-4:input": {"delay": 2}}' https://<HOST>/api/operations/testing-4:reboot
+curl -X POST -H "Content-Type: application/yang-data+json" \
+    -d '{"testing-4:input": {"age": 74}}' https://<HOST>/api/data/testing-4:test/state/users/fred/set-age
+```
+The input is checked against the schema before the handler is called. The response is the
+output, `{"<module>:output": {...}}`, or 204 if there is none.
+
+Outside RESTCONF, actions are at their path without `/data`, and there are some shortcuts:
+* The input need not be wrapped in `input`, and an input with one leaf can be given as just its
+  value.
+* An RPC or action can also be called with GET or DELETE, with no input. The handler is told the
+  method.
+* A container or list with an action named `_` is called at its own path.
+* The output is not wrapped in `output`.
+
+### Handlers
+Every `.lua` file in the RPC folder (`-r`) returns a table of handlers:
+```
+return {
+    { path="/operations/t4:reboot", methods={"POST"}, handler=reboot },
+    { path="/t4:test/state/users/*/set-age", methods={"POST"}, handler=set_age },
+}
+```
+* `path` is the RPC's path with its module's prefix. A `*` matches any one segment, such as a list
+  key.
+* `methods` are the HTTP methods the handler accepts.
+
+The handler is called as `handler(input, path, method)`: `input` is a table of the input's values
+(as strings), `path` the path it was called at, and `method` the HTTP method. It returns one of:
+
+| Return                           | Response                                                         |
+| -------------------------------- | ---------------------------------------------------------------- |
+| `true`                           | 204, no body                                                     |
+| `output` or `true, output`       | 200, the output                                                  |
+| `false` or `false, "message"`    | 400, an error with the message                                   |
+| `false, output`                  | 400, the output describes the failure                            |
+| `false, output, status`          | `status` (400-599), the output describes the failure            |
+
+Over RESTCONF a failure with no output is an `ietf-restconf:errors`. When the handler gives a
+status its `error-tag` follows it (400 and 404 `invalid-value`, 401 and 403 `access-denied`, 409
+`data-exists`, 5xx `operation-failed`).
+
+The handlers are listed in the global `_RPCS`.
+
 ## STREAMS
 * Send a GET request with content type text/event-stream to receive asynchronous changes for a path from the server
 

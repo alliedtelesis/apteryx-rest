@@ -130,7 +130,8 @@ typedef enum
     REST_RPC_E_INTERNAL,
 } rest_rpc_error;
 bool rest_rpc_init (const char *path);
-rest_rpc_error rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, char **error_message);
+rest_rpc_error rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, char **error_message,
+                                 int *status);
 void rest_rpc_shutdown (void);
 
 /* Logging */

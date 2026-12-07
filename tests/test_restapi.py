@@ -2339,10 +2339,12 @@ def test_restapi_rpc_get_rpcs():
     print(json.dumps(response.json(), indent=4, sort_keys=True))
     assert response.status_code == 200
     assert response.headers["Content-Type"] == "application/json"
-    assert response.json() == json.loads("""
+    expected = json.loads("""
 {
     "paths": [
         { "methods": ["POST"], "path": "/operations/t4:reboot" },
+        { "methods": ["POST"], "path": "/operations/t5:add-user" },
+        { "methods": ["POST"], "path": "/operations/t5:get-user" },
         { "methods": ["GET", "POST"], "path": "/operations/t4:get-reboot-info" },
         { "methods": ["GET", "POST"], "path": "/operations/t4:get-rpcs" },
         { "methods": ["GET", "POST"], "path": "/t4:test/state/reset" },
@@ -2354,3 +2356,5 @@ def test_restapi_rpc_get_rpcs():
     ]
 }
 """)
+    # The rpcs are in no particular order
+    assert sorted(response.json()["paths"], key=lambda p: p["path"]) == sorted(expected["paths"], key=lambda p: p["path"])
