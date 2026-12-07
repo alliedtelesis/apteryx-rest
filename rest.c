@@ -2032,9 +2032,28 @@ rest_binding_free (gpointer data)
     g_free (binding);
 }
 
+/* Whether two bindings match the same requests: the same method and literal segments */
+static bool
+rest_binding_same (rest_binding *a, rest_binding *b)
+{
+    int i;
+
+    if (a->method != b->method)
+        return false;
+    for (i = 0; a->segments[i] && b->segments[i]; i++)
+    {
+        if ((a->segments[i][0] == '{') != (b->segments[i][0] == '{'))
+            return false;
+        if (a->segments[i][0] != '{' && strcmp (a->segments[i], b->segments[i]) != 0)
+            return false;
+    }
+    return !a->segments[i] && !b->segments[i];
+}
+
 /* Bind a method and URL to the RPC or action at target, whose '*'s are the
-   URL's keys fields. Returns the method's flag, or 0 if the binding is invalid */
-int
+   URL's keys fields. Returns false if the binding is invalid, or its method and URL
+   are already bound */
+bool
 rest_binding_add (const char *method, const char *url, const char *target, const char *body,
                   const char *output, gchar **keys)
 {
@@ -2043,12 +2062,12 @@ rest_binding_add (const char *method, const char *url, const char *target, const
     rest_binding *binding;
 
     if (!flag || !url || url[0] != '/' || !target)
-        return 0;
+        return false;
     for (const char *c = target; *c; c++)
         if (*c == '*')
             stars++;
     if (stars != (keys ? (int) g_strv_length (keys) : 0))
-        return 0;
+        return false;
     binding = g_malloc0 (sizeof (rest_binding));
     binding->segments = g_strsplit (url + 1, "/", -1);
     for (int i = 0; keys && keys[i]; i++)
@@ -2057,19 +2076,30 @@ rest_binding_add (const char *method, const char *url, const char *target, const
         {
             g_strfreev (binding->segments);
             g_free (binding);
-            return 0;
+            return false;
         }
     }
     for (int i = 0; binding->segments[i]; i++)
         if (binding->segments[i][0] != '{')
             binding->literals++;
     binding->method = flag;
+    for (GList *iter = g_bindings; iter; iter = iter->next)
+    {
+        rest_binding *other = iter->data;
+        if (rest_binding_same (binding, other))
+        {
+            ERROR ("REST: %s %s is already bound to %s, not to %s\n", method, url, other->target, target);
+            g_strfreev (binding->segments);
+            g_free (binding);
+            return false;
+        }
+    }
     binding->target = g_strdup (target);
     binding->keys = g_strdupv (keys);
     binding->body = g_strdup (body);
     binding->output = g_strdup (output);
     g_bindings = g_list_append (g_bindings, binding);
-    return flag;
+    return true;
 }
 
 void
