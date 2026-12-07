@@ -2262,7 +2262,8 @@ rest_binding_call (int flags, const char *rpath, const char *path, const char *d
         json_decref (input);
         input = NULL;
     }
-    resp = rest_rpc (flags | FLAGS_JSON_FORMAT_NS, node, rpcschema, input, binding->output);
+    resp = rest_rpc (flags | FLAGS_JSON_FORMAT_NS | FLAGS_RPC_BINDING, node, rpcschema, input,
+                     binding->output);
     goto exit;
 
 error:
