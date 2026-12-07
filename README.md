@@ -498,7 +498,8 @@ same literal segments; if several match, the one with the most literal segments 
 first registered.
 
 The input is made from the body, the URL's `{field}`s that are not keys (which win over the body)
-and the query string (which does not), and is checked against the schema as usual. So
+and the query string (which does not), and is checked against the schema as usual. A body that is
+not JSON, or not an object when `body` is `*`, is refused with 400 and a `message`. So
 `PUT /api/users/bob/age` with the body `31` calls add-user with `{"name": "bob", "age": 31}`, and
 `POST /api/people/fred/age` with the body `74` calls the set-age action of fred.
 A URL value for a leaf-list is its one entry, and a query field given more than once is all of

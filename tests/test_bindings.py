@@ -238,3 +238,14 @@ def test_binding_duplicate_ignored():
     assert response.status_code == 200
     assert response.json() == {"name": "bob", "age": "30", "method": "GET"}
     assert apteryx.get("/t5/tags/bob") is None
+
+
+def test_binding_invalid_body_message():
+    response = requests.post("{}{}/test5/users".format(server_uri, docroot), auth=server_auth, data='{"name": ')
+    assert response.status_code == 400
+    assert response.headers["Content-Type"] == "application/json"
+    assert response.json()["message"].startswith("Invalid JSON: ")
+    response = requests.post("{}{}/test5/users".format(server_uri, docroot), auth=server_auth, data='[1]')
+    assert response.status_code == 400
+    assert response.json() == {"message": "Invalid JSON: an object was expected"}
+    assert apteryx.get("/t5/users/bob") is None
