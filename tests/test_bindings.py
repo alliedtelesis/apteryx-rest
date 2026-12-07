@@ -212,3 +212,20 @@ def test_binding_empty_output():
     response = requests.get("{}{}/test5/tags".format(server_uri, docroot), auth=server_auth,
                             headers={"X-JSON-Array": "on"})
     assert response.json() == ["admin"]
+
+
+def test_binding_method_not_on_rpc_path():
+    # A binding's method is only for its URL: add-user's PUT and get-user's GET bindings do not
+    # let PUT or GET call them at their own path
+    headers = {"X-JSON-Namespace": "on"}
+    apteryx.set("/t5/users/bob", "30")
+    response = requests.get("{}{}/operations/testing-5:get-user".format(server_uri, docroot), auth=server_auth, headers=headers)
+    assert response.status_code == 405
+    response = requests.put("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=headers,
+                            data='{"name": "ann", "age": 5}')
+    assert response.status_code == 405
+    assert apteryx.get("/t5/users/ann") is None
+    # Nor over RESTCONF, which only POSTs RPCs anyway
+    response = requests.get("{}{}/operations/testing-5:get-user".format(server_uri, docroot), auth=server_auth,
+                            headers=get_restconf_headers)
+    assert response.status_code == 405

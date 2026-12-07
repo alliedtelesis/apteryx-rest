@@ -292,8 +292,9 @@ rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, cha
         int ssize = lua_gettop (L);
         int rcount;
 
-        /* Check this RPC supports the requested operation */
-        if (!((flags & FLAGS_METHOD_MASK) & (rpc->flags & FLAGS_METHOD_MASK)))
+        /* Check this RPC supports the requested operation (a binding has its own method) */
+        if (!(flags & FLAGS_RPC_BINDING) &&
+            !((flags & FLAGS_METHOD_MASK) & (rpc->flags & FLAGS_METHOD_MASK)))
         {
             pthread_mutex_unlock (&g_ls_lock);
             ERROR ("RPC[%s]: does not support method (flags:0x%08x)\n", rpc->path, flags);
@@ -499,7 +500,6 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
             char *body = rpc_field_string (L, binding, "body");
             char *output = rpc_field_string (L, binding, "output");
             GPtrArray *keys = g_ptr_array_new ();
-            int flag;
 
             if (lua_getfield (L, binding, "keys") == LUA_TTABLE)
             {
@@ -513,10 +513,7 @@ rpc_parse_bindings (lua_State *L, int index, struct rpc_handler *rpc, const char
             }
             lua_pop (L, 1);
             g_ptr_array_add (keys, NULL);
-            flag = rest_binding_add (method, url, rpc->path, body, output, (gchar **) keys->pdata);
-            if (flag)
-                rpc->flags |= flag;
-            else
+            if (!rest_binding_add (method, url, rpc->path, body, output, (gchar **) keys->pdata))
                 ERROR ("RPC: %s: invalid binding %s %s for %s\n", filename, method ? method : "",
                        url ? url : "", rpc->path);
             g_strfreev ((gchar **) g_ptr_array_free (keys, false));

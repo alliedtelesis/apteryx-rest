@@ -491,9 +491,10 @@ return {
   way it has a body, `{}` for no output. Without it the response is the output, or no content.
 * `keys` names the URL fields that fill the `*`s of an action's path, in order.
 
-The binding's method is added to the handler's methods, and a binding that is not valid is logged
-and ignored. A request matches a binding with the same method and the same literal segments; if
-several match, the one with the most literal segments wins, then the first registered.
+A binding's method is only for its URL: the RPC's own path still accepts only the handler's
+`methods`. A binding that is not valid is logged and ignored. A request matches a
+binding with the same method and the same literal segments; if several match, the one with the
+most literal segments wins, then the first registered.
 
 The input is made from the body, the URL's `{field}`s that are not keys (which win over the body)
 and the query string (which does not), and is checked against the schema as usual. So
