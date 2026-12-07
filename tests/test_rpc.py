@@ -454,6 +454,7 @@ def test_restconf_rpc_fail_with_status():
         {
             "error-type" : "application",
             "error-tag" : "data-exists",
+            "error-message" : "user exists",
             "error-info" : {
                 "code" : "exists",
                 "message" : "user exists"
@@ -485,3 +486,35 @@ def test_rpc_fail_with_status():
     assert response.status_code == 409
     assert response.json() == {"code": "exists", "message": "user exists"}
     apteryx.prune("/t5")
+
+
+def test_restconf_rpc_fail_with_output():
+    # No status: 400 and operation-failed, the output is the error-info, and there is no message
+    data = '{"input": {"name": "root", "age": 1}}'
+    response = requests.post("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
+    print(json.dumps(response.json(), indent=4, sort_keys=True))
+    assert response.status_code == 400
+    assert response.headers["Content-Type"] == "application/yang-data+json"
+    assert response.json() == {"ietf-restconf:errors": {"error": [
+        {"error-type": "application", "error-tag": "operation-failed", "error-info": {"code": "reserved"}}]}}
+    assert apteryx.get("/t5/users/root") is None
+
+
+def test_restconf_rpc_fail_with_output_and_message():
+    # A message with no status (nil)
+    data = '{"input": {"name": "admin", "age": 1}}'
+    response = requests.post("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
+    print(json.dumps(response.json(), indent=4, sort_keys=True))
+    assert response.status_code == 400
+    assert response.json() == {"ietf-restconf:errors": {"error": [
+        {"error-type": "application", "error-tag": "operation-failed", "error-message": "admin is reserved",
+         "error-info": {"code": "reserved"}}]}}
+
+
+def test_rpc_fail_with_output_and_message():
+    # Outside RESTCONF the message is not sent: the output is the response
+    data = '{"name": "admin", "age": 1}'
+    headers = {"X-JSON-Namespace": "on", "X-JSON-Root": "on"}
+    response = requests.post("{}{}/operations/testing-5:add-user".format(server_uri, docroot), auth=server_auth, headers=headers, data=data)
+    assert response.status_code == 400
+    assert response.json() == {"code": "reserved"}

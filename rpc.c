@@ -342,15 +342,22 @@ rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, cha
            FAILURE Lua stack = 1=input(table), 2=false(boolean)
                                1=input(table), 2=false(boolean), 3=message(string)
                                1=input(table), 2=false(boolean), 3=output(table)
-           FAILURE may add 4=HTTP status(integer)
+           FAILURE may add 4=HTTP status(integer or nil)
+                       then 5=message(string)
          */
         rcount = lua_gettop (L) - 1;
-        if (rcount == 3 && lua_isboolean (L, 2) && !lua_toboolean (L, 2) && lua_isinteger (L, 4))
+        if ((rcount == 3 || rcount == 4) && lua_isboolean (L, 2) && !lua_toboolean (L, 2) &&
+            (lua_isinteger (L, 4) || lua_isnil (L, 4)) && (rcount == 3 || lua_type (L, 5) == LUA_TSTRING))
         {
-            int code = (int) lua_tointeger (L, 4);
-            if (status && code >= 400 && code <= 599)
-                *status = code;
-            lua_pop (L, 1);
+            if (lua_isinteger (L, 4))
+            {
+                int code = (int) lua_tointeger (L, 4);
+                if (status && code >= 400 && code <= 599)
+                    *status = code;
+            }
+            if (rcount == 4)
+                *error_message = g_strdup (lua_tostring (L, 5));
+            lua_pop (L, rcount - 2);
             rcount = 2;
         }
         if (rcount == 1 && lua_isboolean (L, 2))
@@ -371,6 +378,7 @@ rest_rpc_execute (int flags, const char *path, GNode *input, GNode **output, cha
         }
         else if (rcount == 2 && lua_isboolean (L, 2) && !lua_toboolean (L, 2) && lua_isstring (L, 3))
         {
+            g_free (*error_message);
             *error_message = g_strdup ((char *) lua_tostring (L, 3));
             rc = REST_RPC_E_FAIL;
             lua_pop (L, 3);
