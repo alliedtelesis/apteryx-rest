@@ -126,6 +126,21 @@ google-chrome .gcov/index.html
 | 404  | Not Found      | The requested URI does not exist. |
 | 500  | Internal Error | Internal error (e.g. no memory) |
 
+## YANG library
+apteryx-rest loads the models the YANG library (`/yang-library`,
+ietf-yang-library) lists, with the features it enables for each, and leaves out
+the nodes of the others (see apteryx-xml's README). What decides what a device
+offers writes it, and every server (RESTCONF, NETCONF, gNMI) loads what it
+lists: apteryx-rest only reads it. With no YANG library there are no models
+(only what is in no model), until it is written: apteryx-xml's
+`apteryx-yang-library` writes it, run when what the device offers changes, or
+once at boot.
+
+With `-A` (`--all-models`) it loads every model with every feature instead, as
+when nothing decides what the device offers, and does not read the YANG
+library (`apteryx-yang-library` with no features named writes it for every
+model and feature, if it is wanted).
+
 ## API Schema
 Specified in XML can can be retrieved from the device.
 

@@ -94,6 +94,8 @@ const char *error_tags[REST_E_TAG_MAX] = {
 };
 
 static sch_instance *g_schema = NULL;
+/* Every model is loaded, and not those the YANG library lists */
+static bool g_all_models = false;
 static time_t g_boottime = 0;
 
 static char *
@@ -2460,8 +2462,78 @@ rest_api (req_handle handle, int flags, const char *rpath, const char *path,
     return;
 }
 
+/* The value of a leaf of a tree, or NULL */
+static const char *
+tree_leaf (GNode *tree, const char *name)
+{
+    for (GNode *child = tree ? tree->children : NULL; child; child = child->next)
+    {
+        if (g_strcmp0 (APTERYX_NAME (child), name) == 0)
+            return APTERYX_HAS_VALUE (child) ? APTERYX_VALUE (child) : NULL;
+    }
+    return NULL;
+}
+
+/* Log the modules a YANG library lists that are not loaded */
+static void
+log_missing (sch_instance *schema, GHashTable *modules)
+{
+    GHashTableIter iter;
+    gpointer model;
+
+    g_hash_table_iter_init (&iter, modules);
+    while (g_hash_table_iter_next (&iter, &model, NULL))
+    {
+        bool found = false;
+
+        for (GList *l = sch_get_loaded_models (schema); l && !found; l = l->next)
+            found = g_strcmp0 (((sch_loaded_model *) l->data)->model, model) == 0;
+        if (!found)
+            DEBUG ("REST: no model \"%s\" (in the YANG library)\n", (char *) model);
+    }
+}
+
+/**
+ * Load the data models the YANG library (/yang-library) lists, with the
+ * features it enables; or with --all-models every model with every feature.
+ * With no YANG library (as what decides what the device offers has not
+ * written it), there are none: only what is in no model is loaded.
+ */
+static sch_instance *
+schema_load (const char *path)
+{
+    GNode *library;
+    GHashTable *modules;
+    sch_instance *schema;
+
+    if (g_all_models)
+        return sch_load_modules (path, NULL);
+
+    library = apteryx_get_tree (SCH_YANG_LIBRARY_PATH);
+    modules = sch_yang_library_modules (library);
+    if (!modules)
+        modules = g_hash_table_new (g_str_hash, g_str_equal);
+    schema = sch_load_modules (path, modules);
+    if (schema)
+    {
+        if (tree_leaf (library, "content-id"))
+        {
+            DEBUG ("REST: loaded the models in the YANG library (%s)\n",
+                   tree_leaf (library, "content-id"));
+        }
+        else
+        {
+            DEBUG ("REST: no YANG library, so no models\n");
+        }
+        log_missing (schema, modules);
+    }
+    g_hash_table_destroy (modules);
+    apteryx_free_tree (library);
+    return schema;
+}
+
 gboolean
-rest_init (const char *path)
+rest_init (const char *path, bool all_models)
 {
     struct sysinfo info;
     struct timespec monotime;
@@ -2476,13 +2548,13 @@ rest_init (const char *path)
     g_boottime += (monotime.tv_sec - monotime_raw.tv_sec);
 
     /* Load Data Models */
-    g_schema = sch_load (path);
+    g_all_models = all_models;
+    g_schema = schema_load (path);
     if (!g_schema)
     {
         return false;
     }
 
-    yang_library_create (g_schema);
     restconf_monitoring_create (g_schema);
 
     /* Register with the YANG condition parser */
