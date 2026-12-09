@@ -18,6 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 #include "internal.h"
+#include <getopt.h>
 #include <glib-unix.h>
 
 /* Mainloop handle */
@@ -58,6 +59,8 @@ help (char *app_name)
             "  -t   encode values as JSON types where possible\n"
             "  -l   name of a file containing a list of events to log\n"
             "  -m   search <path> for modules\n"
+            "  -A, --all-models\n"
+            "       load every model with every feature, and not those the YANG library lists\n"
             "  -r   search <path> for rpc handlers\n"
             "  -p   use <pidfile> (defaults to " DEFAULT_APP_PID ")\n"
             "  -s   rest socket <socket> (defaults to " DEFAULT_REST_SOCK ")\n", app_name);
@@ -66,6 +69,7 @@ help (char *app_name)
 int
 main (int argc, char *argv[])
 {
+    bool all_models = false;
     const char *path = "./";
     const char *rpc = NULL;
     const char *pid_file = DEFAULT_APP_PID;
@@ -76,7 +80,12 @@ main (int argc, char *argv[])
     int rc = EXIT_SUCCESS;
 
     /* Parse options */
-    while ((i = getopt (argc, argv, "bdvatm:l:r:s:p:e:h")) != -1)
+    static struct option long_options[] = {
+        {"all-models", no_argument, NULL, 'A'},
+        {NULL, 0, NULL, 0},
+    };
+
+    while ((i = getopt_long (argc, argv, "bdvatAm:l:r:s:p:e:h", long_options, NULL)) != -1)
     {
         switch (i)
         {
@@ -120,6 +129,9 @@ main (int argc, char *argv[])
         case 'm':
             path = optarg;
             break;
+        case 'A':
+            all_models = true;
+            break;
         case 'r':
             rpc = optarg;
             break;
@@ -154,7 +166,7 @@ main (int argc, char *argv[])
     apteryx_init (verbose);
 
     /* Initialise rest */
-    if (!rest_init (path))
+    if (!rest_init (path, all_models))
     {
         ERROR ("ERROR: Failed to load modules at path \"%s\"\n", path);
         rc = EXIT_FAILURE;

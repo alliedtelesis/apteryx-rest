@@ -323,6 +323,10 @@ rm -f $BUILD/apteryx-rest.sock
 #                 --errors-for-leak-kinds=definite --error-exitcode=1 \
 #                 --track-origins=yes --suppressions=tests/valgrind.supp"
 TEST_WRAPPER="${TEST_WRAPPER:-}"
+# The YANG library, with the features the tests expect (and not "magic"), as
+# what decides what a device offers writes it: apteryx-rest loads what it lists
+$BUILD/usr/bin/apteryx-yang-library -m $BUILD/etc/restconf/ dummy test-time ether fast
+rc=$?; if [[ $rc != 0 ]]; then quit $rc; fi
 REST_ARGS="-m $BUILD/etc/restconf/ -r $BUILD/usr/share/restconf/ -p apteryx-rest.pid -s $SOCK"
 if [ -n "$TEST_WRAPPER" ]; then
         # Under a wrapper (e.g. valgrind) run in the foreground so the wrapper
