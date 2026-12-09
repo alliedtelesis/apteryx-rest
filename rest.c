@@ -93,10 +93,32 @@ const char *error_tags[REST_E_TAG_MAX] = {
     "malformed-message"
 };
 
-static sch_instance *g_schema = NULL;
+/* The data models. A request holds the ones current when it started for as
+ * long as it runs, so that a reload (when the YANG library changes) can
+ * replace them without pulling them out from under it. */
+static sch_instance *g_current = NULL;
+static GMutex g_schema_lock;
+static __thread sch_instance *t_schema = NULL;
+#define g_schema (t_schema ? t_schema : g_current)
+static char *g_models_path = NULL;
 /* Every model is loaded, and not those the YANG library lists */
 static bool g_all_models = false;
+/* The content-id of the YANG library the models were loaded from */
+static char *g_content_id = NULL;
+static GMutex g_reload_lock;
 static time_t g_boottime = 0;
+
+/* The current data models, with a reference that sch_free drops */
+static sch_instance *
+schema_hold (void)
+{
+    sch_instance *schema;
+
+    g_mutex_lock (&g_schema_lock);
+    schema = sch_ref (g_current);
+    g_mutex_unlock (&g_schema_lock);
+    return schema;
+}
 
 static char *
 restconf_error (int status, rest_e_tag error_tag)
@@ -1837,6 +1859,7 @@ typedef struct WatchRequest
 {
     req_handle handle;
     int flags;
+    sch_instance *schema;       /* The data models api is in */
     sch_node *api;
     char *path;
     char *wpath;
@@ -1885,7 +1908,7 @@ watch_callback (GNode * root, void *arg)
     if (req->flags & FLAGS_CONDITIONS)
         schflags |= SCH_F_CONDITIONS;
 
-    json = sch_gnode_to_json (g_schema, req->api, node, schflags);
+    json = sch_gnode_to_json (req->schema, req->api, node, schflags);
     if (!json || (data = json_dumps (json, JSON_ENCODE_ANY)) == NULL)
     {
         ERROR ("REST(%p): Failed to convert watch callback data to json\n", req->handle);
@@ -1930,6 +1953,7 @@ rest_api_watch (req_handle handle, int flags, const char *path)
     WatchRequest *req = g_malloc0 (sizeof (WatchRequest));
     req->handle = handle;
     req->flags = flags | FLAGS_JSON_FORMAT_ARRAYS | FLAGS_JSON_FORMAT_TYPES;
+    req->schema = sch_ref (g_schema);
     req->api = api_subtree;
     req->path = g_strdup (path);
     if (sch_is_leaf (api_subtree))
@@ -1978,6 +2002,7 @@ rest_api_watch (req_handle handle, int flags, const char *path)
     g_watch_requests = g_list_remove (g_watch_requests, req);
     pthread_mutex_unlock (&g_watch_lock);
     delete_callback (APTERYX_WATCHERS_PATH, req->wpath, (void *) watch_callback, (void *) req);
+    sch_free (req->schema);
     g_free (req->path);
     g_free (req->wpath);
     g_free (req);
@@ -2327,8 +2352,8 @@ exit:
     return resp;
 }
 
-void
-rest_api (req_handle handle, int flags, const char *rpath, const char *path,
+static void
+rest_api_request (req_handle handle, int flags, const char *rpath, const char *path,
           const char *if_match, const char *if_none_match,
           const char *if_modified_since, const char *if_unmodified_since,
           const char *server_name, const char *server_port,
@@ -2462,6 +2487,22 @@ rest_api (req_handle handle, int flags, const char *rpath, const char *path,
     return;
 }
 
+void
+rest_api (req_handle handle, int flags, const char *rpath, const char *path,
+          const char *if_match, const char *if_none_match,
+          const char *if_modified_since, const char *if_unmodified_since,
+          const char *server_name, const char *server_port,
+          const char *remote_addr, const char *remote_user,
+          const char *data, int length)
+{
+    t_schema = schema_hold ();
+    rest_api_request (handle, flags, rpath, path, if_match, if_none_match,
+                      if_modified_since, if_unmodified_since, server_name, server_port,
+                      remote_addr, remote_user, data, length);
+    sch_free (t_schema);
+    t_schema = NULL;
+}
+
 /* The value of a leaf of a tree, or NULL */
 static const char *
 tree_leaf (GNode *tree, const char *name)
@@ -2495,31 +2536,33 @@ log_missing (sch_instance *schema, GHashTable *modules)
 
 /**
  * Load the data models the YANG library (/yang-library) lists, with the
- * features it enables; or with --all-models every model with every feature.
- * With no YANG library (as what decides what the device offers has not
- * written it), there are none: only what is in no model is loaded.
+ * features it enables, and note its content-id; or with --all-models every
+ * model with every feature. With no YANG library (until what decides what the
+ * device offers writes it), there are none: only what is in no model is
+ * loaded.
  */
 static sch_instance *
-schema_load (const char *path)
+schema_load (void)
 {
     GNode *library;
     GHashTable *modules;
     sch_instance *schema;
 
     if (g_all_models)
-        return sch_load_modules (path, NULL);
+        return sch_load_modules (g_models_path, NULL);
 
     library = apteryx_get_tree (SCH_YANG_LIBRARY_PATH);
     modules = sch_yang_library_modules (library);
     if (!modules)
         modules = g_hash_table_new (g_str_hash, g_str_equal);
-    schema = sch_load_modules (path, modules);
+    schema = sch_load_modules (g_models_path, modules);
     if (schema)
     {
-        if (tree_leaf (library, "content-id"))
+        g_free (g_content_id);
+        g_content_id = g_strdup (tree_leaf (library, "content-id"));
+        if (g_content_id)
         {
-            DEBUG ("REST: loaded the models in the YANG library (%s)\n",
-                   tree_leaf (library, "content-id"));
+            DEBUG ("REST: loaded the models in the YANG library (%s)\n", g_content_id);
         }
         else
         {
@@ -2530,6 +2573,39 @@ schema_load (const char *path)
     g_hash_table_destroy (modules);
     apteryx_free_tree (library);
     return schema;
+}
+
+/**
+ * The YANG library has changed: load the data models it lists. Requests in
+ * progress go on with the models they started with.
+ */
+static bool
+yang_library_changed (const char *path, const char *value)
+{
+    sch_instance *schema;
+    sch_instance *old;
+
+    (void) path;
+    g_mutex_lock (&g_reload_lock);
+    if (!value || g_strcmp0 (value, g_content_id) == 0)
+    {
+        g_mutex_unlock (&g_reload_lock);
+        return true;
+    }
+    schema = schema_load ();
+    if (!schema)
+    {
+        ERROR ("REST: failed to load the models in the YANG library, keeping those loaded\n");
+        g_mutex_unlock (&g_reload_lock);
+        return true;
+    }
+    g_mutex_lock (&g_schema_lock);
+    old = g_current;
+    g_current = schema;
+    g_mutex_unlock (&g_schema_lock);
+    g_mutex_unlock (&g_reload_lock);
+    sch_free (old);
+    return true;
 }
 
 gboolean
@@ -2547,15 +2623,22 @@ rest_init (const char *path, bool all_models)
     clock_gettime(CLOCK_MONOTONIC_RAW, &monotime_raw);
     g_boottime += (monotime.tv_sec - monotime_raw.tv_sec);
 
-    /* Load Data Models */
+    /* Load Data Models, and load them again when the YANG library changes */
+    g_models_path = g_strdup (path);
     g_all_models = all_models;
-    g_schema = schema_load (path);
-    if (!g_schema)
+    if (!all_models)
+        apteryx_watch (SCH_YANG_LIBRARY_CONTENT_ID, yang_library_changed);
+    g_mutex_lock (&g_reload_lock);
+    g_current = schema_load ();
+    g_mutex_unlock (&g_reload_lock);
+    if (!g_current)
     {
+        if (!all_models)
+            apteryx_unwatch (SCH_YANG_LIBRARY_CONTENT_ID, yang_library_changed);
         return false;
     }
 
-    restconf_monitoring_create (g_schema);
+    restconf_monitoring_create (g_current);
 
     /* Register with the YANG condition parser */
     sch_condition_register (debug, verbose);
@@ -2568,7 +2651,12 @@ void
 rest_shutdown (void)
 {
     rest_bindings_shutdown ();
+    if (!g_all_models)
+        apteryx_unwatch (SCH_YANG_LIBRARY_CONTENT_ID, yang_library_changed);
     /* Cleanup datamodels */
-    if (g_schema)
-        sch_free (g_schema);
+    if (g_current)
+        sch_free (g_current);
+    g_current = NULL;
+    g_free (g_models_path);
+    g_free (g_content_id);
 }

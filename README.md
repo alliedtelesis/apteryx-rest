@@ -136,9 +136,13 @@ lists: apteryx-rest only reads it. With no YANG library there are no models
 `apteryx-yang-library` writes it, run when what the device offers changes, or
 once at boot.
 
+It watches the YANG library's `content-id`, and loads the models again when it
+changes. A request uses the models current when it started, and a stream those
+current when it was opened.
+
 With `-A` (`--all-models`) it loads every model with every feature instead, as
-when nothing decides what the device offers, and does not read the YANG
-library (`apteryx-yang-library` with no features named writes it for every
+when nothing decides what the device offers, and neither reads nor watches the
+YANG library (`apteryx-yang-library` with no features named writes it for every
 model and feature, if it is wanted).
 
 ## API Schema
