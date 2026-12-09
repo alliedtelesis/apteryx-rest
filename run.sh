@@ -185,6 +185,8 @@ make -C $BUILD/../
 rc=$?; if [[ $rc != 0 ]]; then quit $rc; fi
 cp $BUILD/../models/*.xml $BUILD/etc/restconf/
 cp $BUILD/../models/*.map $BUILD/etc/restconf/
+# The YANG library model, from apteryx-xml
+cp $BUILD/etc/apteryx/schema/ietf-yang-library.xml $BUILD/etc/restconf/
 cp $BUILD/../models/*.lua $BUILD/usr/share/restconf/
 
 # Check tests
