@@ -1324,6 +1324,51 @@ def test_restapi_set_tree_leaf_list_with_keys_with_slash():
     assert apteryx.get(f"/test/animals/animal/cat/toys/toy/{key}") == name, message
 
 
+# PATCH outside RESTCONF: the body is the contents of the target, which is
+# created if missing. RESTCONF PATCH (test_update.py) must not change this.
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "application/json"}])
+def test_restapi_patch_leaf(headers):
+    response = requests.patch("{}{}/test/settings/description".format(server_uri, docroot), verify=False, auth=server_auth, data='"patched"', headers=headers)
+    assert response.status_code == 204
+    assert len(response.content) == 0
+    assert apteryx.get("/test/settings/description") == "patched"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "application/json"}])
+def test_restapi_patch_container_children(headers):
+    response = requests.patch("{}{}/test/settings".format(server_uri, docroot), verify=False, auth=server_auth, data='{"description": "patched"}', headers=headers)
+    assert response.status_code == 204
+    assert len(response.content) == 0
+    assert apteryx.get("/test/settings/description") == "patched"
+    assert apteryx.get("/test/settings/priority") == "1"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "application/json"}])
+def test_restapi_patch_list_entry_children(headers):
+    response = requests.patch("{}{}/test/animals/animal/cat".format(server_uri, docroot), verify=False, auth=server_auth, data='{"colour": "pink"}', headers=headers)
+    assert response.status_code == 204
+    assert len(response.content) == 0
+    assert apteryx.get("/test/animals/animal/cat/colour") == "pink"
+    assert apteryx.get("/test/animals/animal/cat/type") == "1"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "application/json"}])
+def test_restapi_patch_list_entry_missing(headers):
+    response = requests.patch("{}{}/test/animals/animal/frog".format(server_uri, docroot), verify=False, auth=server_auth, data='{"colour": "pink"}', headers=headers)
+    assert response.status_code == 204
+    assert len(response.content) == 0
+    assert apteryx.get("/test/animals/animal/frog/colour") == "pink"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "application/json"}])
+def test_restapi_patch_list_new_entry(headers):
+    response = requests.patch("{}{}/test/animals/animal".format(server_uri, docroot), verify=False, auth=server_auth, data='{"frog": {"colour": "pink"}}', headers=headers)
+    assert response.status_code == 204
+    assert len(response.content) == 0
+    assert apteryx.get("/test/animals/animal/frog/colour") == "pink"
+    assert apteryx.get("/test/animals/animal/cat/type") == "1"
+
+
 def test_restapi_delete_not_found():
     response = requests.delete("{}{}/test/settings/invalid".format(server_uri, docroot), verify=False, auth=server_auth)
     assert response.status_code == 403 or response.status_code == 404
