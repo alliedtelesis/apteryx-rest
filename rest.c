@@ -1199,6 +1199,127 @@ rest_node_in_module (sch_node *node, const char *module)
     return found;
 }
 
+/*
+ * A RESTCONF PATCH body is the target resource itself (RFC 8040 4.6.1):
+ * one member, named for the target by name or module:name (RFC 7951 4),
+ * holding the target, or for a list instance an array of the one entry.
+ * Before, the body was the contents of the target, and that is still taken.
+ * Returns the contents of an RFC 8040 body, or NULL when the body is not
+ * one, so is the contents already. A bare name the target also has as a
+ * child is read as that child, as before; module:name is always the target.
+ * Sets bad when the body names the target but does not hold it, or is an
+ * object that is not a leaf target.
+ */
+static json_t *
+restconf_patch_contents (sch_node *api_subtree, const char *data, int length, bool *bad)
+{
+    sch_node *parent = sch_node_parent (api_subtree);
+    bool instance = parent && sch_is_list (parent);
+    sch_node *resource = instance ? parent : api_subtree;
+    json_t *contents = NULL;
+    json_t *body;
+    json_error_t error;
+    const char *key;
+    const char *colon;
+    char *name;
+    bool own;
+
+    /* A list or leaf-list is not a target here (RFC 8040 3.5.3, 4.6.1) */
+    if (sch_is_list (api_subtree) || sch_is_leaf_list (api_subtree) ||
+        (parent && sch_is_leaf_list (parent)))
+        return NULL;
+
+    body = json_loadb (data, length, 0, &error);
+    if (!json_is_object (body))
+    {
+        json_decref (body);
+        return NULL;
+    }
+    key = json_object_size (body) == 1 ? json_object_iter_key (json_object_iter (body)) : NULL;
+    colon = key ? strchr (key, ':') : NULL;
+    name = sch_name (resource);
+    if (!key)
+    {
+        own = false;
+    }
+    else if (colon)
+    {
+        char *module = g_strndup (key, colon - key);
+        own = g_strcmp0 (colon + 1, name) == 0 && rest_node_in_module (resource, module);
+        g_free (module);
+    }
+    else
+    {
+        own = g_strcmp0 (key, name) == 0 &&
+              (sch_is_leaf (api_subtree) || !sch_node_child (api_subtree, key));
+    }
+    g_free (name);
+    if (!own)
+    {
+        /* The contents of a leaf is its value, never an object */
+        if (sch_is_leaf (api_subtree))
+            *bad = true;
+        json_decref (body);
+        return NULL;
+    }
+
+    contents = json_object_get (body, key);
+    if (instance)
+    {
+        /* The one entry of the list (RFC 7951 5.4) */
+        contents = json_is_array (contents) && json_array_size (contents) == 1 ?
+                   json_array_get (contents, 0) : NULL;
+        if (!json_is_object (contents))
+            contents = NULL;
+    }
+    else if (!sch_is_leaf (api_subtree) && !json_is_object (contents))
+    {
+        contents = NULL;
+    }
+    if (contents)
+        json_incref (contents);
+    else
+        *bad = true;
+    json_decref (body);
+    return contents;
+}
+
+/*
+ * Does the target of a RESTCONF PATCH exist? A PATCH must not create it
+ * (RFC 8040 4.6). A leaf exists when it has a value, and a list entry when
+ * anything is set under it; a container exists when every list entry above
+ * it does.
+ */
+static bool
+restconf_patch_target_exists (sch_node *schema, GNode *node)
+{
+    bool exists = true;
+
+    if (sch_is_leaf (schema))
+    {
+        char *path = apteryx_node_path (node);
+        char *value = apteryx_get (path);
+        exists = value != NULL;
+        free (value);
+        free (path);
+    }
+    for (; exists && node && schema; node = node->parent, schema = sch_node_parent (schema))
+    {
+        sch_node *parent = sch_node_parent (schema);
+        if (parent && sch_is_list (parent))
+        {
+            char *path = apteryx_node_path (node);
+            char *search = g_strdup_printf ("%s/", path);
+            GList *children = apteryx_search (search);
+            exists = children != NULL;
+            g_list_free_full (children, free);
+            g_free (search);
+            free (path);
+        }
+    }
+    return exists;
+}
+
 static char *
 rest_api_post (int flags, const char *path, const char *data, int length, const char *if_match,
                const char *if_unmodified_since, const char *if_none_match, const char *server_name,
@@ -1216,6 +1337,7 @@ rest_api_post (int flags, const char *path, const char *data, int length, const 
     char *resp = NULL;
     char *error_string = NULL;
     char *location = NULL;
+    char *patch_data = NULL;
     int schflags = 0;
     uint64_t ts = 0;
     bool res;
@@ -1294,6 +1416,40 @@ rest_api_post (int flags, const char *path, const char *data, int length, const 
                 error_tag = REST_E_TAG_OPER_FAILED;
                 goto exit;
             }
+        }
+    }
+
+    /* A RESTCONF PATCH body that is the target, not its contents (RFC 8040 4.6.1) */
+    if ((flags & FLAGS_RESTCONF) && (flags & FLAGS_METHOD_PATCH) && !rpcschema && length)
+    {
+        bool bad = false;
+        json_t *contents = restconf_patch_contents (api_subtree, data, length, &bad);
+        if (bad)
+        {
+            VERBOSE ("RESTCONF: PATCH data \"%s\" is not the target or its contents\n", data);
+            rc = HTTP_CODE_BAD_REQUEST;
+            error_tag = REST_E_TAG_INVALID_VALUE;
+            goto exit;
+        }
+        if (!contents)
+        {
+            VERBOSE ("RESTCONF: PATCH data for \"%s\" is the target's contents, not the target\n", path);
+        }
+        else if (!restconf_patch_target_exists (api_subtree, child))
+        {
+            VERBOSE ("RESTCONF: PATCH target \"%s\" does not exist\n", path);
+            json_decref (contents);
+            rc = HTTP_CODE_NOT_FOUND;
+            error_tag = REST_E_TAG_INVALID_VALUE;
+            goto exit;
+        }
+        else
+        {
+            /* Go on with the contents, as for a body that was the contents */
+            patch_data = json_dumps (contents, JSON_ENCODE_ANY | JSON_COMPACT);
+            json_decref (contents);
+            data = patch_data;
+            length = patch_data ? strlen (patch_data) : 0;
         }
     }
 
@@ -1572,6 +1728,7 @@ exit:
                                     error_string ? : "");
     }
     free (error_string);
+    free (patch_data);
     apteryx_free_tree (tree);
     apteryx_free_tree (root);
     return resp;
