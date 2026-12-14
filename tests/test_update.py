@@ -4,8 +4,13 @@ import pytest
 import requests
 from conftest import server_uri, server_auth, docroot, set_restconf_headers, rfc3986_reserved
 
+# The test_restconf_update_legacy_* tests send the contents of the target as
+# the PATCH body. RFC 8040 4.6.1 has the body be the target itself, as for PUT,
+# so these are not RFC 8040 requests: they are kept so that clients written
+# for the contents still work.
 
-def test_restconf_update_string():
+
+def test_restconf_update_legacy_string():
     apteryx.set("/test/settings/description", "previously set")
     data = """{"description": "this is a description"}"""
     response = requests.patch("{}{}/data/test/settings".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
@@ -14,7 +19,7 @@ def test_restconf_update_string():
     assert apteryx.get("/test/settings/description") == "this is a description"
 
 
-def test_restconf_update_missing_string():
+def test_restconf_update_legacy_missing_string():
     apteryx.set("/test/settings/description", "")
     data = """{"description": "this is a description"}"""
     response = requests.patch("{}{}/data/test/settings".format(server_uri, docroot), auth=server_auth, headers=set_restconf_headers, data=data)
@@ -23,7 +28,7 @@ def test_restconf_update_missing_string():
     assert apteryx.get("/test/settings/description") == "this is a description"
 
 
-def test_restconf_update_existing_list_entry():
+def test_restconf_update_legacy_existing_list_entry():
     tree = """
 {
     "animal" : [
@@ -41,8 +46,8 @@ def test_restconf_update_existing_list_entry():
     assert apteryx.get("/test/animals/animal/cat/type") == "1"
 
 
-@pytest.mark.skip(reason="should not create a new list entry and return 404")
-def test_restconf_update_missing_list_entry():
+def test_restconf_update_legacy_new_list_entry():
+    # A PATCH may create a child of its target (RFC 8040 4.6.1)
     tree = """
 {
     "animal" : [
@@ -54,34 +59,18 @@ def test_restconf_update_missing_list_entry():
 }
 """
     response = requests.patch("{}{}/data/test/animals".format(server_uri, docroot), auth=server_auth, data=tree, headers=set_restconf_headers)
-    assert response.status_code == 404
-    assert len(response.content) > 0
-    print(json.dumps(response.json(), indent=4, sort_keys=True))
-    assert response.headers["Content-Type"] == "application/yang-data+json"
-    assert response.json() == json.loads("""
-{
-    "ietf-restconf:errors" : {
-        "error" : [
-        {
-            "error-type" : "application",
-            "error-tag" : "invalid-value",
-            "error-message" : "uri path not found"
-        }
-        ]
-    }
-}
-    """)
-    assert apteryx.get("/test/animals/animal/frog/name") is None
-    assert apteryx.get("/test/animals/animal/frog/type") is None
+    assert response.status_code == 204
+    assert apteryx.get("/test/animals/animal/frog/name") == "frog"
+    assert apteryx.get("/test/animals/animal/frog/type") == "2"
 
 
-def test_restconf_update_existing_list_key():
+def test_restconf_update_legacy_existing_list_key():
     data = '{"name" : "fox"}'
     response = requests.patch("{}{}/data/test/animals/animal=cat".format(server_uri, docroot), auth=server_auth, data=data, headers=set_restconf_headers)
     assert response.status_code == 405
 
 
-def test_restconf_update_existing_list_2key():
+def test_restconf_update_legacy_existing_list_2key():
     apteryx.set("/test/friends/fred_73/name", "fred")
     apteryx.set("/test/friends/fred_73/age", "73")
     data = '{"name" : "barney"}'
@@ -106,13 +95,13 @@ def test_restconf_update_existing_list_2key():
     assert apteryx.get("/test/friends/fred_73/age") == "73"
 
 
-def test_restconf_update_existing_list_non_key():
+def test_restconf_update_legacy_existing_list_non_key():
     data = '{"colour" : "pink"}'
     response = requests.patch("{}{}/data/test/animals/animal=cat".format(server_uri, docroot), auth=server_auth, data=data, headers=set_restconf_headers)
     assert response.status_code == 204
 
 
-def test_restconf_update_list_non_key_by_key_with_reserved_characters():
+def test_restconf_update_legacy_list_non_key_by_key_with_reserved_characters():
     for c in rfc3986_reserved:
         apteryx.prune("/test/settings/users")
         name = f"fred{c}jones"
@@ -127,6 +116,41 @@ def test_restconf_update_list_non_key_by_key_with_reserved_characters():
         assert len(response.content) == 0, message
         print(apteryx.get_tree("/test/settings/users"))
         assert apteryx.get(f"/test/settings/users/{key}/age") == "74", message
+
+
+def test_restconf_update_legacy_leaf():
+    # The value of the leaf alone
+    apteryx.set("/test/animals/animal/wombat/name", "wombat")
+    apteryx.set("/test/animals/animal/wombat/claws", "5")
+    data = '"3"'
+    response = requests.patch(f"{server_uri}{docroot}/data/test/animals/animal=wombat/claws", auth=server_auth, data=data, headers=set_restconf_headers)
+    assert response.status_code == 204
+    assert apteryx.get("/test/animals/animal/wombat/claws") == "3"
+
+
+@pytest.mark.parametrize("url, data, path, value", [
+    ("/data/test/animals/animal=frog", '{"colour": "pink"}', "/test/animals/animal/frog/colour", "pink"),
+    ("/data/test/animals/animal=cat/colour", '"pink"', "/test/animals/animal/cat/colour", "pink"),
+])
+def test_restconf_update_legacy_missing_target(url, data, path, value):
+    # The contents of a target that is missing create it, unlike an RFC 8040 PATCH
+    response = requests.patch(f"{server_uri}{docroot}{url}", auth=server_auth, data=data, headers=set_restconf_headers)
+    assert response.status_code == 204
+    assert apteryx.get(path) == value
+
+
+def test_restconf_update_legacy_child_named_as_target():
+    # The target testing-5:test/notes has a child leaf notes: a body with just
+    # a notes member is that child, not the target
+    try:
+        apteryx.set("/t5:test/notes/author", "fred")
+        data = '{"notes": "hello"}'
+        response = requests.patch(f"{server_uri}{docroot}/data/testing-5:test/notes", auth=server_auth, data=data, headers=set_restconf_headers)
+        assert response.status_code == 204
+        assert apteryx.get("/t5:test/notes/notes") == "hello"
+        assert apteryx.get("/t5:test/notes/author") == "fred"
+    finally:
+        apteryx.prune("/t5:test/notes")
 
 
 def test_restconf_update_variable_with_key_value():

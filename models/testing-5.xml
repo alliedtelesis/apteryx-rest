@@ -17,6 +17,10 @@
         </NODE>
       </NODE>
     </NODE>
+    <NODE name="notes">
+      <NODE name="notes" mode="rw"/>
+      <NODE name="author" mode="rw"/>
+    </NODE>
   </NODE>
   <test:NODE name="operations">
     <NODE name="add-user" mode="rwx">
