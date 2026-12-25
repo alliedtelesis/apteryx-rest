@@ -7,7 +7,7 @@ import time
 import pytest
 
 from conftest import docroot
-from fcgi import fcgi_get
+from fcgi import fcgi_get, fcgi_request
 
 BUILD = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".build"))
 FCGI_SOCK_PATH = os.path.join(tempfile.gettempdir(), "apteryx-rest-termination-test.sock")
@@ -87,3 +87,15 @@ def test_termination_with_streams_connected(apteryx_rest_instance):
     finally:
         for sock in streams:
             sock.close()
+
+
+def test_requests_served_after_sigusr1(apteryx_rest_instance):
+    # SIGUSR1 must not stop apteryx-rest from accepting new requests
+    proc = apteryx_rest_instance
+    proc.send_signal(signal.SIGUSR1)
+    time.sleep(0.1)
+    for _ in range(3):
+        status, _ = fcgi_request(FCGI_SOCK_PATH, "GET", docroot, "/data/test/settings/priority")
+        assert status == 200
+    assert proc.poll() is None
+    terminate(proc)

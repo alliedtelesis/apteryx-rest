@@ -45,6 +45,14 @@ termination_handler (gpointer arg1)
     return false;
 }
 
+static gboolean
+sigusr1_handler (gpointer unused)
+{
+    (void) unused;
+    NOTICE ("SIGUSR1 received and ignored\n");
+    return G_SOURCE_CONTINUE;
+}
+
 void
 help (char *app_name)
 {
@@ -199,6 +207,13 @@ main (int argc, char *argv[])
         fclose (fp);
     }
 
+    /* libfcgi installs its own SIGTERM and SIGUSR1 handlers when FCGX_Init
+     * finds them at SIG_DFL or SIG_IGN. Those handlers set a flag that fails
+     * every later accept, so install ours before FCGI starts. */
+    g_unix_signal_add (SIGINT, termination_handler, g_loop);
+    g_unix_signal_add (SIGTERM, termination_handler, g_loop);
+    g_unix_signal_add (SIGUSR1, sigusr1_handler, NULL);
+
     /* Start FCGI */
     if (!fcgi_start (socket, rest_api))
     {
@@ -206,9 +221,7 @@ main (int argc, char *argv[])
         goto exit;
     }
 
-    /* GLib main loop with graceful termination */
-    g_unix_signal_add (SIGINT, termination_handler, g_loop);
-    g_unix_signal_add (SIGTERM, termination_handler, g_loop);
+    /* libfcgi replaces SIG_IGN for SIGPIPE in FCGX_Init, so set it after. */
     signal (SIGPIPE, SIG_IGN);
     g_main_loop_run (g_loop);
 
