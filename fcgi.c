@@ -40,6 +40,7 @@ static const char *g_socket = NULL;
 static int g_sock = -1;
 static GThread *g_thread = NULL;
 static bool g_running = false;
+static bool g_stopping = false;
 
 static void
 dump_request (FCGX_Request * r)
@@ -373,10 +374,31 @@ exit:
     return;
 }
 
+/* EMFILE clears when in-flight requests release their descriptors. Back off
+ * between retries so that the wait does not use CPU. */
+#define ACCEPT_RETRY_MIN_US     (100 * 1000)
+#define ACCEPT_RETRY_MAX_US     (1000 * 1000)
+
+/* While workers hold most descriptors, accept succeeds each time one is
+ * released and then fails again. Accept also blocks until a request arrives,
+ * so a long gap between failures does not show recovery. Treat the failure as
+ * over only when this long passes after a successful accept without another
+ * failure. */
+#define ACCEPT_RECOVERY_US      (10 * G_USEC_PER_SEC)
+
+/* Exit after failing this long so that the service manager restarts the
+ * process. */
+#define ACCEPT_FAIL_LIMIT_US    (60 * G_USEC_PER_SEC)
+
 static void *
 handle_fcgi (void *arg)
 {
     GThreadPool *workers;
+    gulong retry_delay = ACCEPT_RETRY_MIN_US;
+    gint64 first_failure = 0;
+    gint64 last_failure = 0;
+    gint64 first_success = 0;
+    unsigned int failures = 0;
 
     (void) arg;
     workers = g_thread_pool_new (handle_http, NULL, -1, FALSE, NULL);
@@ -385,11 +407,55 @@ handle_fcgi (void *arg)
     {
         FCGX_Request *request = g_malloc0 (sizeof (FCGX_Request));
         FCGX_InitRequest (request, g_sock, FCGI_FAIL_ACCEPT_ON_INTR);
-        if (FCGX_Accept_r (request) < 0)
+        /* FCGX_Accept_r can fail without setting errno. */
+        errno = 0;
+        int rc = FCGX_Accept_r (request);
+        int err = errno;
+        gint64 now = g_get_monotonic_time ();
+
+        if (first_success && now - first_success >= ACCEPT_RECOVERY_US)
         {
-            DEBUG ("FCGX_Accept_r: %s\n", strerror (errno));
+            NOTICE ("FCGX_Accept_r recovered after %u failures in %" G_GINT64_FORMAT
+                    " seconds\n", failures, (last_failure - first_failure) / G_USEC_PER_SEC);
+            failures = 0;
+            first_success = 0;
+            retry_delay = ACCEPT_RETRY_MIN_US;
+        }
+
+        if (rc < 0)
+        {
             g_free (request);
-            break;
+            if (g_stopping)
+            {
+                break;
+            }
+
+            first_success = 0;
+            if (failures++ == 0)
+            {
+                first_failure = now;
+                ERROR ("FCGX_Accept_r failed: rc=%d errno=%d (%s) workers=%u queued=%u\n",
+                       rc, err, strerror (err), g_thread_pool_get_num_threads (workers),
+                       g_thread_pool_unprocessed (workers));
+            }
+            last_failure = now;
+            if (now - first_failure >= ACCEPT_FAIL_LIMIT_US)
+            {
+                ERROR ("FCGX_Accept_r failed for %" G_GINT64_FORMAT
+                       " seconds, exiting for restart\n",
+                       (now - first_failure) / G_USEC_PER_SEC);
+                /* Worker threads may still use state that process cleanup
+                 * frees, so skip the cleanup. */
+                _exit (EXIT_FAILURE);
+            }
+            g_usleep (retry_delay);
+            retry_delay = MIN (retry_delay * 2, ACCEPT_RETRY_MAX_US);
+            continue;
+        }
+
+        if (failures && !first_success)
+        {
+            first_success = now;
         }
         g_thread_pool_push (workers, request, NULL);
     }
@@ -459,6 +525,10 @@ is_connected (req_handle handle, bool block)
 void
 fcgi_stop (void)
 {
+    /* The shutdown below makes accept fail. Set this first so that the
+     * handler thread stops and does not retry. */
+    g_stopping = true;
+
     /* Shutdown any pending requests */
     FCGX_ShutdownPending ();
 
